@@ -1,0 +1,357 @@
+#!/usr/bin/env python3
+"""Deployment of Maroquin, the offre-ecrin Worker. The only path since 2026-10-20.
+
+    scripts/deploy                     checks, database export, deployment, probe, log
+    scripts/deploy --check             the checks only: no export, no deployment
+    scripts/deploy --rollback <version>  redeployment of a previous version, under the same lock
+
+Several simultaneous deployments could overwrite one another. Hence, in order:
+1. a lock shared by all sessions on the operations machine (flock), in its holder's name, 10 minutes of waiting at most;
+2. main, clean, untracked files included, equal to origin/main;
+3. every tests/*.test.mjs suite, one by one: the first failure stops everything;
+4. the documents in R2: each page in the database has its document in the catalog and the files its guard serves;
+5. the database export, then wrangler deploy, version tagged with the commit;
+6. the probe: /sante returns the commit's version, /connexion responds, a document's address redirects to sign-in;
+7. a line in the deployment log.
+
+A guard on the operations machine refuses any wrangler deploy outside this script.
+Exit codes: 0 live, 1 check refused, 2 lock held, 3 deployment or probe failed.
+"""
+import argparse
+import datetime as dt
+import fcntl
+import json
+import os
+import re
+import subprocess
+import sys
+import time
+import urllib.error
+import urllib.request
+from pathlib import Path
+from zoneinfo import ZoneInfo
+
+ROOT = Path(__file__).resolve().parent.parent
+STATE = Path(os.environ.get('DEPLOYER_ETAT', Path.home() / '.local/state/offre-ecrin'))
+EXPORTS = STATE / 'exports'
+LOG = STATE / 'deploiements.log'
+TOKEN = Path.home() / '.config/offre-ecrin/cloudflare-token'
+WRANGLER = ROOT / 'node_modules/.bin/wrangler'
+PROBE_SECONDS = 60
+PARIS = ZoneInfo('Europe/Paris')
+
+
+def clock():
+    return dt.datetime.now(PARIS).strftime('%H:%M:%S')
+
+
+def say(text):
+    print(f'[{clock()}] {text}', flush=True)
+
+
+from lock import Refusal, session, short, read_holder  # noqa: E402
+from settings import DB, SITE  # noqa: E402  wrangler.toml, out of git
+from lock import acquire as acquire_lock, release as release_lock, state as lock_state  # noqa: E402
+
+
+# ─── Tools ───────────────────────────────────────────────────────────────────
+def git(*args):
+    r = subprocess.run(['git', '-C', str(ROOT), *args], capture_output=True, text=True)
+    if r.returncode:
+        raise Refusal(f"git {' '.join(args)} : {r.stderr.strip() or r.stdout.strip()}")
+    return r.stdout.strip()
+
+
+def wrangler_env():
+    try:
+        token = TOKEN.read_text().strip()
+    except OSError:
+        raise Refusal(f'jeton Cloudflare illisible : {TOKEN}')
+    return {**os.environ, 'CLOUDFLARE_API_TOKEN': token, 'WRANGLER_SEND_METRICS': 'false'}
+
+
+def wrangler(*args, timeout=300):
+    if not WRANGLER.exists():
+        raise Refusal(f'{WRANGLER} absent : lancer « npm ci » dans {ROOT} (wrangler épinglé dans package.json)')
+    return subprocess.run([str(WRANGLER), *args], cwd=ROOT, capture_output=True, text=True,
+                          env=wrangler_env(), timeout=timeout)
+
+
+def end_of(text, n=15):
+    lines = [l for l in text.splitlines() if l.strip()]
+    return '\n'.join(lines[-n:])
+
+
+def read_db(sql):
+    r = wrangler('d1', 'execute', DB, '--remote', '--json', '--command', sql, timeout=120)
+    if r.returncode:
+        raise Refusal(f'lecture de la base impossible :\n{end_of(r.stdout + r.stderr, 8)}')
+    try:
+        return json.loads(r.stdout)[0]['results']
+    except (ValueError, LookupError, TypeError):
+        raise Refusal(f'réponse de la base illisible :\n{end_of(r.stdout, 8)}')
+
+
+# ─── Checks ──────────────────────────────────────────────────────────────────
+class Checks:
+    """When deploying, the first refusal stops everything. With --check, every check runs, then the summary."""
+
+    def __init__(self, test):
+        self.test, self.refusals = test, []
+
+    def fail(self, text):
+        if not self.test:
+            raise Refusal(text)
+        self.refusals.append(text)
+        say(f'✗ {text}')
+
+    def ok(self, text):
+        say(f'✓ {text}')
+
+
+def check_git(c):
+    before = len(c.refusals)
+    try:
+        branch = git('rev-parse', '--abbrev-ref', 'HEAD')
+        if branch != 'main':
+            c.fail(f'branche « {branch} » : la mise en ligne part de main, et de main seulement')
+        dirty = git('status', '--porcelain')
+        if dirty:
+            c.fail('arbre de travail pas propre, fichiers non suivis compris :\n' + end_of(dirty, 20))
+        git('fetch', '--quiet', 'origin', 'main')
+        head, remote = git('rev-parse', 'HEAD'), git('rev-parse', 'origin/main')
+        if head != remote:
+            ahead = git('rev-list', '--count', 'origin/main..HEAD')
+            behind = git('rev-list', '--count', 'HEAD..origin/main')
+            c.fail(f'HEAD diffère de origin/main ({ahead} commit(s) d’avance, {behind} de retard) : '
+                    'pousser d’abord, ou « git pull --ff-only »')
+    except Refusal as e:
+        c.fail(str(e))
+        return
+    if len(c.refusals) == before:
+        c.ok(f'git : main, {head[:7]}, propre, égal à origin/main')
+
+
+def check_tests(c):
+    suites = sorted((ROOT / 'tests').glob('*.test.mjs'))
+    if not suites:
+        c.fail('aucune suite tests/*.test.mjs')
+        return
+    for f in suites:
+        t0 = time.monotonic()
+        try:
+            r = subprocess.run(['node', str(f)], cwd=ROOT, capture_output=True, text=True, timeout=300)
+            code, output = r.returncode, r.stdout + r.stderr
+        except subprocess.TimeoutExpired:
+            code, output = 124, 'plus de 5 minutes'
+        if code:
+            c.fail(f'tests/{f.name} en échec (sortie {code}) :\n{end_of(output)}')
+        else:
+            c.ok(f'tests/{f.name} ({time.monotonic() - t0:.1f} s)')
+
+
+def check_documents(c):
+    """Client documents in R2: each page in the database has its document in the live catalog and the files
+    its guard serves; working copy and R2 match; each client has its logo. Details: controler in scripts/r2.py."""
+    import r2 as R
+    try:
+        code = (ROOT / 'src/worker.js').read_text()
+        block = code[code.index('const PAGE_FILES'):][:900]
+        if not all(x in block for x in ("'-p1.png'", "'Annexe-'", "'signature-bp.png'")):
+            say('⚠ PAGE_FILES de src/worker.js a changé de forme : revoir files_of() dans scripts/r2.py')
+        pages = read_db(R.PAGES_SQL)
+        discrepancies = R.check(R.R2(), pages)
+    except (Refusal, R.R2Error, ValueError, OSError) as e:
+        c.fail(f'documents : {e}')
+        return
+    for e in discrepancies:
+        c.fail(f'documents : {e}')
+    if not discrepancies:
+        c.ok(f'documents : catalogue, pièces et logos dans R2 pour {len(pages)} pages, copie de travail conforme')
+
+
+# ─── Export, deployment, probe ───────────────────────────────────────────────
+def export_db(sha):
+    EXPORTS.mkdir(parents=True, exist_ok=True)
+    target = EXPORTS / f"avant-deploiement-{dt.datetime.now(PARIS):%Y%m%d-%H%M}-{sha}.sql"
+    r = wrangler('d1', 'export', DB, '--remote', '--output', str(target), timeout=300)
+    if r.returncode or not target.exists() or 'CREATE TABLE' not in target.read_text(errors='replace'):
+        raise Refusal(f'export de la base en échec :\n{end_of(r.stdout + r.stderr, 8)}', code=3)
+    os.chmod(target, 0o600)
+    return target
+
+
+def read(url):
+    """(status, headers, body) of a GET, without following redirects."""
+    class NoRedirect(urllib.request.HTTPRedirectHandler):
+        def redirect_request(self, *a, **k):
+            return None
+    opener = urllib.request.build_opener(NoRedirect)
+    req = urllib.request.Request(url, headers={'user-agent': 'maroquin-deployer/1', 'cache-control': 'no-cache'})
+    try:
+        with opener.open(req, timeout=15) as r:
+            return r.status, r.headers, r.read(4096).decode(errors='replace')
+    except urllib.error.HTTPError as e:
+        return e.code, e.headers, (e.read(4096) or b'').decode(errors='replace')
+    except (urllib.error.URLError, TimeoutError, OSError) as e:
+        return None, {}, str(e)
+
+
+def probe(sha, test=False, rollback=False):
+    """List of discrepancies, empty if production responds as expected."""
+    discrepancies = []
+    end = time.monotonic() + (0 if test else PROBE_SECONDS)
+    while True:
+        status, _, body = read(f'{SITE}/sante')
+        try:
+            health = json.loads(body) if status in (200, 503) else {}
+        except ValueError:
+            health = {}
+        good = status == 200 and (rollback or health.get('version') == sha)
+        if good or time.monotonic() >= end:
+            break
+        time.sleep(5)
+    if test:
+        say(f"· /sante : {status}" + (f", version en ligne {health.get('version')}, battement {health.get('battement')}" if health else ''))
+    elif not good:
+        discrepancies.append(f"/sante : {status}, version {health.get('version')!r} au lieu de {sha!r}" if status == 200
+                      else f'/sante : {status or body}')
+    if health.get('banque') is False:
+        discrepancies.append('/sante : secret MENTIONS_BANQUE absent, mentions légales sans coordonnées bancaires')
+    if health.get('telephone') is False:
+        discrepancies.append('/sante : secret TELEPHONE_EMETTEUR absent, en-tête des documents sans téléphone')
+    if health.get('identite') is False:
+        discrepancies.append('/sante : [vars.ISSUER] incomplet dans wrangler.toml, pages sans émetteur ni mentions légales')
+    status, _, _ = read(f'{SITE}/connexion')
+    if status != 200:
+        discrepancies.append(f'/connexion : {status}')
+    try:
+        import r2 as R
+        catalog = json.loads(R.R2().read(R.CATALOG) or b'{}')
+    except (Exception,) as e:
+        discrepancies.append(f'catalogue de R2 illisible : {e}')
+        catalog = {}
+    ref = next((f"D-{d['offre']['numero']}" for d in catalog.get('documents', []) if d['offre'].get('numero')), None)
+    if ref:
+        status, headers, _ = read(f'{SITE}/document/{ref}')
+        location = (headers.get('location') or '') if headers else ''
+        if status != 302 or not re.match(rf'^({re.escape(SITE)})?/connexion', location):
+            discrepancies.append(f'/document/{ref} : {status} vers « {location} », au lieu de 302 vers /connexion')
+    return discrepancies
+
+
+def log(sha, version, outcome, message=''):
+    try:
+        STATE.mkdir(parents=True, exist_ok=True)
+        line = '\t'.join([dt.datetime.now(PARIS).isoformat(timespec='seconds'), sha or '-', version or '-',
+                           short(session()['session']), outcome.replace('\n', ' ')[:300], message])
+        with open(LOG, 'a', encoding='utf-8') as f:
+            f.write(line + '\n')
+    except OSError as e:
+        say(f'⚠ journal des déploiements : {e}')
+
+
+def deploy(sha, subject):
+    message = f'{sha} {subject}'[:100]
+    say(f'wrangler deploy, version marquée {sha}')
+    r = wrangler('deploy', '--message', message, '--tag', sha, '--var', f'VERSION:{sha}', timeout=600)
+    output = r.stdout + r.stderr
+    if r.returncode:
+        raise Refusal(f'wrangler deploy en échec :\n{end_of(output)}', code=3)
+    m = re.search(r'Current Version ID:\s*([0-9a-f-]{36})', output)
+    return m.group(1) if m else None
+
+
+def live_version():
+    r = wrangler('deployments', 'list', '--json', timeout=120)
+    try:
+        entries = json.loads(r.stdout)
+        return entries[-1]['versions'][0]['version_id']
+    except (ValueError, LookupError, TypeError):
+        return None
+
+
+# ─── Flow ────────────────────────────────────────────────────────────────────
+def go_live(test):
+    c = Checks(test)
+    sha = git('rev-parse', '--short=7', 'HEAD')
+    subject = git('log', '-1', '--format=%s')
+    say(f"{'Essai' if test else 'Mise en ligne'} du maroquin depuis {ROOT}, commit {sha} « {subject} »")
+    fd = None
+    if test:
+        say(f'· verrou : {lock_state()}')
+    else:
+        fd = acquire_lock(sha, subject)
+        c.ok('verrou pris')
+    try:
+        check_git(c)
+        check_tests(c)
+        check_documents(c)
+        if test:
+            for e in probe(sha, test=True):
+                say(f'· {e}')
+            if c.refusals:
+                say(f'Essai : {len(c.refusals)} refus. Rien n’a été exporté ni déployé.')
+                return 1
+            say('Essai : tous les contrôles passent. Rien n’a été exporté ni déployé.')
+            return 0
+        previous = live_version()
+        export = export_db(sha)
+        c.ok(f'base exportée : {export}')
+        version = deploy(sha, subject)
+        c.ok(f'version {version or "?"} en ligne (précédente : {previous or "?"})')
+        discrepancies = probe(sha)
+        if discrepancies:
+            log(sha, version, 'sonde en échec : ' + ' ; '.join(discrepancies), subject)
+            say('✗ sonde en échec : ' + ' ; '.join(discrepancies))
+            if previous:
+                say(f'Retour arrière, si la panne se confirme : scripts/deploy --rollback {previous}')
+            return 3
+        c.ok('sonde : /sante, /connexion et l’adresse d’un document répondent')
+        log(sha, version, 'ok', subject)
+        say(f'En ligne : {sha}, version {version}.')
+        return 0
+    except Refusal as e:
+        if not test:
+            log(sha, None, f'refus : {e}', subject)
+        raise
+    finally:
+        release_lock(fd)
+
+
+def rollback(version, reason):
+    if not re.fullmatch(r'[0-9a-f-]{36}', version or ''):
+        raise Refusal('--rollback attend l’identifiant d’une version (wrangler deployments list)')
+    sha = git('rev-parse', '--short=7', 'HEAD')
+    fd = acquire_lock(sha, f'retour à {version}')
+    try:
+        say(f'retour à la version {version}')
+        r = wrangler('rollback', version, '--yes', '--message', f'retour : {reason}'[:100], timeout=300)
+        if r.returncode:
+            raise Refusal(f'wrangler rollback en échec :\n{end_of(r.stdout + r.stderr)}', code=3)
+        discrepancies = probe(sha, rollback=True)
+        log(sha, version, 'retour' + (' ; sonde en échec : ' + ' ; '.join(discrepancies) if discrepancies else ''), reason)
+        if discrepancies:
+            say('✗ sonde en échec après le retour : ' + ' ; '.join(discrepancies))
+            return 3
+        say(f'Version {version} remise en ligne, sonde passée.')
+        return 0
+    finally:
+        release_lock(fd)
+
+
+def main():
+    p = argparse.ArgumentParser(description='Mise en ligne du maroquin, seul chemin.')
+    p.add_argument('--check', action='store_true', help='les contrôles seuls : ni export ni déploiement')
+    p.add_argument('--rollback', metavar='VERSION', help='remettre en ligne une version précédente')
+    p.add_argument('--reason', default='retour arrière', help='motif du retour, gardé par Cloudflare et le journal')
+    a = p.parse_args()
+    try:
+        sys.exit(rollback(a.rollback, a.reason) if a.rollback else go_live(a.check))
+    except Refusal as e:
+        say(f'Refus : {e}')
+        sys.exit(e.code)
+
+
+if __name__ == '__main__':
+    main()

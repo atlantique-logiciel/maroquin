@@ -1,0 +1,16 @@
+# The deployment's own configuration: accounts, addresses, the issuer's identity (wrangler.example.toml), and its icon.
+wrangler.toml
+public/favicon.svg
+# Local files of wrangler and node.
+.dev.vars
+.wrangler/
+node_modules
+__pycache__/
+# Client documents: in R2, never in the repo.
+public/f/
+public/logos/
+scripts/revue/s_*
+scripts/revue/cap/
+# Local state of scripts/maroquin publish, to resume an interrupted publication: outside git.
+devis/*/etat.json
+devis/*/journal.log

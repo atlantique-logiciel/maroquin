@@ -1,0 +1,54 @@
+#!/usr/bin/env bash
+# Pre-push guard: the repo is public. Refuses a push that would carry a secret, bank details, or a pattern
+# from the private list of the operations machine, in the author, the message or the added lines. The private scans
+# also look for client names and amounts, and for the issuer's identity, in the tree.
+# Enabled by: git config core.hooksPath .githooks
+set -uo pipefail
+racine=$(git rev-parse --show-toplevel)
+zero=0000000000000000000000000000000000000000
+motifs_prives="${MAROQUIN_MOTIFS:-$HOME/.config/offre-ecrin/motifs-interdits}"
+scan="${MAROQUIN_SCAN:-$HOME/.config/offre-ecrin/scan-repo.py}"
+refus=0
+dire() { printf 'pre-push : %s\n' "$*" >&2; }
+
+motifs='FR[0-9]{2}( ?[0-9]{4}){4,}'
+if [ -f "$motifs_prives" ]; then
+  prives=$(grep -v -E '^[[:space:]]*(#|$)' "$motifs_prives" | paste -sd'|' -)
+  [ -n "$prives" ] && motifs="$motifs|$prives"
+else
+  dire "liste privée absente ($motifs_prives) : seuls l’IBAN et les secrets sont contrôlés"
+fi
+
+while read -r _ local _ distant; do
+  [ "$local" = "$zero" ] && continue
+  if [ "$distant" = "$zero" ]; then plage="$local"; else plage="$distant..$local"; fi
+  if command -v gitleaks >/dev/null; then
+    gitleaks git "$racine" --no-banner --redact --log-opts="$plage" --config "$racine/.gitleaks.toml" >/dev/null 2>&1 \
+      || { dire "secret possible dans $plage : gitleaks git . --log-opts=\"$plage\""; refus=1; }
+  else
+    dire "gitleaks absent : secrets non contrôlés"
+  fi
+  if git log -p --format='%an <%ae>%n%cn <%ce>%n%B' "$plage" | grep -E '^\+|^[^-+@ ]' | grep -q -i -E "$motifs"; then
+    dire "motif interdit dans $plage : auteur, message ou ligne ajoutée"
+    refus=1
+  fi
+done
+
+if [ -f "$scan" ]; then
+  python3 -I "$scan" "$racine" --arbre >/dev/null 2>&1 \
+    || { dire "nom de client ou montant dans l’arbre : python3 -I $scan $racine --arbre"; refus=1; }
+else
+  dire "scan privé absent ($scan) : noms de clients et montants non contrôlés"
+fi
+
+# The issuer's identity, accounts, machines and tools, read from the deployment's private configuration.
+scan_identite="${MAROQUIN_SCAN_IDENTITE:-$HOME/.config/offre-ecrin/scan-identite.py}"
+if [ -f "$scan_identite" ]; then
+  python3 -I "$scan_identite" "$racine" >/dev/null 2>&1 \
+    || { dire "valeur de la config privée dans l’arbre : python3 -I $scan_identite $racine"; refus=1; }
+else
+  dire "scan d’identité absent ($scan_identite) : identité de l’émetteur non contrôlée"
+fi
+
+[ "$refus" = 0 ] || dire "push refusé. Corriger, ou passer outre en connaissance de cause : git push --no-verify"
+exit "$refus"

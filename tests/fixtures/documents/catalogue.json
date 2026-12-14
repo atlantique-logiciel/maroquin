@@ -1,0 +1,867 @@
+{
+ "format": 1,
+ "client_defaut": {
+  "nom": "Groupe Exemple",
+  "pour": "le Groupe Exemple",
+  "adresse": "1 rue de l’Exemple, 75000 Paris",
+  "logo": "/logos/exemple.png"
+ },
+ "documents": [
+  {
+   "cle": "tout",
+   "prefixe": null,
+   "offre": {
+    "titre": "Sécurité et pilotage",
+    "sousTitre": "Deux devis de la SFL pour le Groupe Exemple · septembre 2026"
+   },
+   "sections": [
+    {
+     "id": "intro",
+     "groupe": "Introduction",
+     "titre": "Introduction",
+     "html": "\n<p class=\"lede\">Deux devis fictifs, qui se signent séparément en bas de page :</p>\n<ul class=\"sommaire\">\n  <li><a href=\"#securite\">Sauvegardes et reprise d’activité</a></li>\n  <li><a href=\"#bi\">Business intelligence</a></li>\n</ul>"
+    }
+   ]
+  },
+  {
+   "cle": "securite",
+   "prefixe": "sec",
+   "offre": {
+    "type": "devis",
+    "client": {
+     "nom": "Groupe Exemple",
+     "pour": "le Groupe Exemple",
+     "adresse": "1 rue de l’Exemple, 75000 Paris",
+     "logo": "/logos/exemple.png"
+    },
+    "numero": "209901-11",
+    "emis": "21/09/2026",
+    "valide": "29/10/2026",
+    "chapeau": "Cybersécurité",
+    "annexe": "planning et prérequis",
+    "pages": {
+     "devis": 2,
+     "annexe": 3
+    },
+    "titre": "Sauvegardes et reprise d’activité",
+    "sousTitre": "Cybersécurité · devis 209901-11 de la SFL pour le Groupe Exemple · 21/09/2026",
+    "montant": "1 250,00 €",
+    "ttc": "1 500,00 €",
+    "chiffres": [
+     [
+      "Montant",
+      "1 250,00 € HT",
+      "1 500,00 € TTC"
+     ],
+     [
+      "Délai",
+      "2 semaines",
+      "à compter de la commande"
+     ],
+     [
+      "Validité",
+      "28/10/2026",
+      "devis émis le 28/09/2026"
+     ]
+    ],
+    "libelle": "sécurité"
+   },
+   "sections": [
+    {
+     "id": "sec-resume",
+     "classe": "resume",
+     "groupe": "Sauvegardes et reprise d’activité",
+     "titre": "Résumé",
+     "ancre": "securite",
+     "ouvreGroupe": {
+      "numero": "Devis 1",
+      "titre": "Sauvegardes et reprise d’activité",
+      "total": "1 250,00 €",
+      "ttc": "1 500,00 €"
+     },
+     "html": "\n<p>Texte fictif de la section « Résumé », pour les essais.</p>"
+    },
+    {
+     "id": "sec-lignes",
+     "groupe": "Sauvegardes et reprise d’activité",
+     "titre": "Prestations",
+     "html": "\n<table class=\"lignes\">\n  <thead><tr><th>Prestation</th><th class=\"num\">Montant HT</th></tr></thead>\n  <tbody>\n    <tr><td><strong>Prestation fictive</strong>\n      <p>Texte d’essai, sans client réel.</p></td>\n      <td class=\"num\">1 250,00 €</td></tr>\n  </tbody>\n  <tfoot>\n    <tr><td>Total HT</td><td class=\"num\">1 250,00 €</td></tr>\n    <tr class=\"ttc\"><td>Total TTC</td><td class=\"num\">1 500,00 €</td></tr>\n  </tfoot>\n</table>"
+    },
+    {
+     "id": "sec-conditions",
+     "classe": "conditions",
+     "groupe": "Sauvegardes et reprise d’activité",
+     "titre": "Conditions",
+     "html": "\n<ul>\n  <li>Acompte de 30 % à la commande.</li>\n  <li>Délais comptés à partir de la commande.</li>\n</ul>"
+    },
+    {
+     "id": "sec-calendrier",
+     "annexe": true,
+     "groupe": "Sauvegardes et reprise d’activité",
+     "titre": "Calendrier",
+     "html": "\n<p>Texte fictif de la section « Calendrier », pour les essais.</p>"
+    },
+    {
+     "id": "sec-beneficiaire",
+     "classe": "note",
+     "annexe": true,
+     "groupe": "Sauvegardes et reprise d’activité",
+     "titre": "Vérification du bénéficiaire",
+     "html": "\n<p>Texte fictif de la section « Vérification du bénéficiaire », pour les essais.</p>"
+    },
+    {
+     "id": "sec-donnees",
+     "classe": "note",
+     "annexe": true,
+     "groupe": "Sauvegardes et reprise d’activité",
+     "titre": "Données personnelles",
+     "html": "\n<p>Texte fictif de la section « Données personnelles », pour les essais.</p>"
+    },
+    {
+     "id": "sec-referentiels",
+     "annexe": true,
+     "groupe": "Sauvegardes et reprise d’activité",
+     "titre": "Référentiels",
+     "html": "\n<p>Texte fictif de la section « Référentiels », pour les essais.</p>"
+    },
+    {
+     "id": "sec-limites",
+     "classe": "note",
+     "annexe": true,
+     "groupe": "Sauvegardes et reprise d’activité",
+     "titre": "Limites",
+     "html": "\n<p>Texte fictif de la section « Limites », pour les essais.</p>"
+    }
+   ]
+  },
+  {
+   "cle": "bi",
+   "prefixe": "bi",
+   "offre": {
+    "type": "devis",
+    "client": {
+     "nom": "Groupe Exemple",
+     "pour": "le Groupe Exemple",
+     "adresse": "1 rue de l’Exemple, 75000 Paris",
+     "logo": "/logos/exemple.png"
+    },
+    "numero": "209901-12",
+    "emis": "21/09/2026",
+    "valide": "29/10/2026",
+    "chapeau": "Business intelligence",
+    "theme": "Tableau de bord des ventes",
+    "annexe": "planning et garanties",
+    "pages": {
+     "devis": 2,
+     "annexe": 2
+    },
+    "titre": "Business intelligence",
+    "sousTitre": "Business intelligence · devis 209901-12 de la SFL pour le Groupe Exemple · 21/09/2026",
+    "montant": "1 500,00 €",
+    "ttc": "1 800,00 €",
+    "chiffres": [
+     [
+      "Montant",
+      "1 500,00 € HT",
+      "1 800,00 € TTC"
+     ],
+     [
+      "Délai",
+      "2 semaines",
+      "à compter de la commande"
+     ],
+     [
+      "Validité",
+      "28/10/2026",
+      "devis émis le 28/09/2026"
+     ]
+    ],
+    "libelle": "BI"
+   },
+   "sections": [
+    {
+     "id": "bi-resume",
+     "classe": "resume",
+     "groupe": "Business intelligence",
+     "titre": "Résumé",
+     "ancre": "bi",
+     "ouvreGroupe": {
+      "numero": "Devis 2",
+      "titre": "Business intelligence",
+      "sousTitre": "Tableau de bord des ventes",
+      "total": "1 500,00 €",
+      "ttc": "1 800,00 €"
+     },
+     "html": "\n<p>Texte fictif de la section « Résumé », pour les essais.</p>"
+    },
+    {
+     "id": "bi-lignes",
+     "groupe": "Business intelligence",
+     "titre": "Paliers",
+     "html": "\n<table class=\"lignes\">\n  <thead><tr><th>Prestation</th><th class=\"num\">Montant HT</th></tr></thead>\n  <tbody>\n    <tr><td><strong>Prestation fictive</strong>\n      <p>Texte d’essai, sans client réel.</p></td>\n      <td class=\"num\">1 500,00 €</td></tr>\n  </tbody>\n  <tfoot>\n    <tr><td>Total HT</td><td class=\"num\">1 500,00 €</td></tr>\n    <tr class=\"ttc\"><td>Total TTC</td><td class=\"num\">1 800,00 €</td></tr>\n  </tfoot>\n</table>"
+    },
+    {
+     "id": "bi-conditions",
+     "classe": "conditions",
+     "groupe": "Business intelligence",
+     "titre": "Conditions",
+     "html": "\n<ul>\n  <li>Acompte de 30 % à la commande.</li>\n  <li>Délais comptés à partir de la commande.</li>\n</ul>"
+    },
+    {
+     "id": "bi-calendrier",
+     "annexe": true,
+     "groupe": "Business intelligence",
+     "titre": "Calendrier",
+     "html": "\n<p>Texte fictif de la section « Calendrier », pour les essais.</p>"
+    },
+    {
+     "id": "bi-garanties",
+     "classe": "note",
+     "annexe": true,
+     "groupe": "Business intelligence",
+     "titre": "Garanties",
+     "html": "\n<p>Texte fictif de la section « Garanties », pour les essais.</p>"
+    },
+    {
+     "id": "bi-dependances",
+     "classe": "note",
+     "annexe": true,
+     "groupe": "Business intelligence",
+     "titre": "Dépendances",
+     "html": "\n<p>Texte fictif de la section « Dépendances », pour les essais.</p>"
+    },
+    {
+     "id": "bi-support",
+     "classe": "note",
+     "annexe": true,
+     "groupe": "Business intelligence",
+     "titre": "Support",
+     "html": "\n<p>Texte fictif de la section « Support », pour les essais.</p>"
+    },
+    {
+     "id": "bi-options",
+     "annexe": true,
+     "groupe": "Business intelligence",
+     "titre": "Options",
+     "html": "\n<p>Texte fictif de la section « Options », pour les essais.</p>"
+    }
+   ]
+  },
+  {
+   "cle": "planning",
+   "prefixe": "pl",
+   "offre": {
+    "type": "devis",
+    "client": {
+     "nom": "Groupe Exemple",
+     "pour": "le Groupe Exemple",
+     "adresse": "1 rue de l’Exemple, 75000 Paris",
+     "logo": "/logos/exemple.png"
+    },
+    "numero": "209902-21",
+    "emis": "05/10/2026",
+    "valide": "04/11/2026",
+    "chapeau": "Outils de gestion",
+    "annexe": "étapes et livrables",
+    "pages": {
+     "devis": 2,
+     "annexe": 2
+    },
+    "titre": "Planning des équipes v1.2",
+    "sousTitre": "Outils de gestion · devis 209902-21 de la SFL pour le Groupe Exemple · 05/10/2026",
+    "montant": "1 750,00 €",
+    "ttc": "2 100,00 €",
+    "chiffres": [
+     [
+      "Montant",
+      "1 750,00 € HT",
+      "2 100,00 € TTC"
+     ],
+     [
+      "Délai",
+      "2 semaines",
+      "à compter de la commande"
+     ],
+     [
+      "Validité",
+      "08/11/2026",
+      "devis émis le 09/10/2026"
+     ]
+    ],
+    "libelle": "planning v1.2"
+   },
+   "sections": [
+    {
+     "id": "pl-resume",
+     "classe": "resume",
+     "groupe": "Planning des équipes v1.2",
+     "titre": "Résumé",
+     "ancre": "planning",
+     "ouvreGroupe": {
+      "numero": "Devis 3",
+      "titre": "Planning des équipes v1.2",
+      "total": "1 750,00 €",
+      "ttc": "2 100,00 €"
+     },
+     "html": "\n<p>Texte fictif de la section « Résumé », pour les essais.</p>"
+    },
+    {
+     "id": "pl-lignes",
+     "groupe": "Planning des équipes v1.2",
+     "titre": "Prestation",
+     "html": "\n<table class=\"lignes\">\n  <thead><tr><th>Prestation</th><th class=\"num\">Montant HT</th></tr></thead>\n  <tbody>\n    <tr><td><strong>Prestation fictive</strong>\n      <p>Texte d’essai, sans client réel.</p></td>\n      <td class=\"num\">1 750,00 €</td></tr>\n  </tbody>\n  <tfoot>\n    <tr><td>Total HT</td><td class=\"num\">1 750,00 €</td></tr>\n    <tr class=\"ttc\"><td>Total TTC</td><td class=\"num\">2 100,00 €</td></tr>\n  </tfoot>\n</table>"
+    },
+    {
+     "id": "pl-conditions",
+     "classe": "conditions",
+     "groupe": "Planning des équipes v1.2",
+     "titre": "Conditions",
+     "html": "\n<ul>\n  <li>Acompte de 30 % à la commande.</li>\n  <li>Délais comptés à partir de la commande.</li>\n</ul>"
+    }
+   ]
+  },
+  {
+   "cle": "crm",
+   "prefixe": "cr",
+   "offre": {
+    "type": "devis",
+    "client": {
+     "nom": "Groupe Exemple",
+     "pour": "le Groupe Exemple",
+     "adresse": "1 rue de l’Exemple, 75000 Paris",
+     "logo": "/logos/exemple.png"
+    },
+    "numero": "209902-22",
+    "emis": "12/10/2026",
+    "valide": "11/11/2026",
+    "chapeau": "Outils de gestion",
+    "annexe": "maquette commentée",
+    "pages": {
+     "devis": 2,
+     "annexe": 2
+    },
+    "titre": "Synchronisation du CRM",
+    "sousTitre": "Outils de gestion · devis 209902-22 de la SFL pour le Groupe Exemple · 12/10/2026",
+    "montant": "2 000,00 €",
+    "ttc": "2 400,00 €",
+    "chiffres": [
+     [
+      "Montant",
+      "2 000,00 € HT",
+      "2 400,00 € TTC"
+     ],
+     [
+      "Délai",
+      "2 semaines",
+      "à compter de la commande"
+     ],
+     [
+      "Validité",
+      "16/11/2026",
+      "devis émis le 17/10/2026"
+     ]
+    ],
+    "libelle": "synchronisation CRM"
+   },
+   "sections": [
+    {
+     "id": "cr-resume",
+     "classe": "resume",
+     "groupe": "Synchronisation du CRM",
+     "titre": "Résumé",
+     "ancre": "crm",
+     "ouvreGroupe": {
+      "numero": "Devis 5",
+      "titre": "Synchronisation du CRM",
+      "total": "2 000,00 €",
+      "ttc": "2 400,00 €"
+     },
+     "html": "\n<p>Texte fictif de la section « Résumé », pour les essais.</p>"
+    },
+    {
+     "id": "cr-lignes",
+     "groupe": "Synchronisation du CRM",
+     "titre": "Prestation",
+     "html": "\n<table class=\"lignes\">\n  <thead><tr><th>Prestation</th><th class=\"num\">Montant HT</th></tr></thead>\n  <tbody>\n    <tr><td><strong>Prestation fictive</strong>\n      <p>Texte d’essai, sans client réel.</p></td>\n      <td class=\"num\">2 000,00 €</td></tr>\n  </tbody>\n  <tfoot>\n    <tr><td>Total HT</td><td class=\"num\">2 000,00 €</td></tr>\n    <tr class=\"ttc\"><td>Total TTC</td><td class=\"num\">2 400,00 €</td></tr>\n  </tfoot>\n</table>"
+    },
+    {
+     "id": "cr-conditions",
+     "classe": "conditions",
+     "groupe": "Synchronisation du CRM",
+     "titre": "Conditions",
+     "html": "\n<ul>\n  <li>Acompte de 30 % à la commande.</li>\n  <li>Délais comptés à partir de la commande.</li>\n</ul>"
+    }
+   ]
+  },
+  {
+   "cle": "confidentialite",
+   "prefixe": "nda",
+   "offre": {
+    "type": "accord",
+    "ref": "NDA-ATELIER-EXEMPLE",
+    "court": "NDA",
+    "fichier": "Accord-confidentialite-Atelier-Exemple",
+    "emis": "02/10/2026",
+    "titre": "Accord de confidentialité",
+    "chapeau": "Non-Disclosure Agreement — NDA",
+    "sousTitre": "Atelier Exemple et Société fictive des logiciels · 02/10/2026",
+    "pages": {
+     "accord": 5
+    },
+    "client": {
+     "nom": "Atelier Exemple",
+     "pour": "Atelier Exemple",
+     "adresse": "Espace de travail partagé",
+     "logo": "/logos/atelier-exemple.png"
+    },
+    "parties": {
+     "lieu": "Nantes",
+     "emetteur": {
+      "titre": "Pour l’Expert",
+      "lignes": [
+       "Société fictive des logiciels",
+       "Camille Martin, président"
+      ]
+     },
+     "client": {
+      "titre": "Pour le Porteur de Projet",
+      "lignes": [
+       "Projet : Atelier Exemple"
+      ]
+     }
+    },
+    "libelle": "confidentialité"
+   },
+   "sections": [
+    {
+     "id": "nda-parties",
+     "groupe": "Accord de confidentialité",
+     "titre": "Entre les soussignés",
+     "court": "Parties",
+     "html": "\n<p><strong>Atelier Exemple</strong>, ci-après dénommé <strong>« le Porteur de Projet »</strong>,</p>\n<p class=\"et\">ET</p>\n<p><strong>Société fictive des logiciels</strong>, société par actions simplifiée, ci-après dénommée <strong>« l’Expert »</strong>.</p>"
+    },
+    {
+     "id": "nda-preambule",
+     "groupe": "Accord de confidentialité",
+     "titre": "Préambule",
+     "court": "Préambule",
+     "html": "\n<p>Texte fictif de la section « Préambule », pour les essais.</p>"
+    },
+    {
+     "id": "nda-objet",
+     "groupe": "Accord de confidentialité",
+     "titre": "Article 1 — Objet de l’accord",
+     "court": "1. Objet",
+     "html": "\n<p>Texte fictif de la section « Article 1 — Objet de l’accord », pour les essais.</p>"
+    },
+    {
+     "id": "nda-definition",
+     "groupe": "Accord de confidentialité",
+     "titre": "Article 2 — Définition des informations confidentielles",
+     "court": "2. Informations confidentielles",
+     "html": "\n<p>Texte fictif de la section « Article 2 — Définition des informations confidentielles », pour les essais.</p>"
+    },
+    {
+     "id": "nda-obligations",
+     "groupe": "Accord de confidentialité",
+     "titre": "Article 3 — Obligations de l’Expert",
+     "court": "3. Obligations de l’Expert",
+     "html": "\n<p>Texte fictif de la section « Article 3 — Obligations de l’Expert », pour les essais.</p>"
+    },
+    {
+     "id": "nda-acces",
+     "groupe": "Accord de confidentialité",
+     "titre": "Article 4 — Accès aux espaces collaboratifs",
+     "court": "4. Accès aux espaces",
+     "html": "\n<p>Texte fictif de la section « Article 4 — Accès aux espaces collaboratifs », pour les essais.</p>"
+    },
+    {
+     "id": "nda-personnes",
+     "groupe": "Accord de confidentialité",
+     "titre": "Article 5 — Personnes autorisées",
+     "court": "5. Personnes autorisées",
+     "html": "\n<p>Texte fictif de la section « Article 5 — Personnes autorisées », pour les essais.</p>"
+    },
+    {
+     "id": "nda-exclusions",
+     "groupe": "Accord de confidentialité",
+     "titre": "Article 6 — Exclusions",
+     "court": "6. Exclusions",
+     "html": "\n<p>Texte fictif de la section « Article 6 — Exclusions », pour les essais.</p>"
+    },
+    {
+     "id": "nda-propriete",
+     "groupe": "Accord de confidentialité",
+     "titre": "Article 7 — Propriété intellectuelle et absence de transfert de droits",
+     "court": "7. Propriété intellectuelle",
+     "html": "\n<p>Texte fictif de la section « Article 7 — Propriété intellectuelle et absence de transfert de droits », pour les essais.</p>"
+    },
+    {
+     "id": "nda-donnees",
+     "groupe": "Accord de confidentialité",
+     "titre": "Article 8 — Données personnelles",
+     "court": "8. Données personnelles",
+     "html": "\n<p>Texte fictif de la section « Article 8 — Données personnelles », pour les essais.</p>"
+    },
+    {
+     "id": "nda-duree",
+     "groupe": "Accord de confidentialité",
+     "titre": "Article 9 — Durée de l’obligation de confidentialité",
+     "court": "9. Durée",
+     "html": "\n<p>Texte fictif de la section « Article 9 — Durée de l’obligation de confidentialité », pour les essais.</p>"
+    },
+    {
+     "id": "nda-restitution",
+     "groupe": "Accord de confidentialité",
+     "titre": "Article 10 — Restitution ou destruction des informations",
+     "court": "10. Restitution",
+     "html": "\n<p>Texte fictif de la section « Article 10 — Restitution ou destruction des informations », pour les essais.</p>"
+    },
+    {
+     "id": "nda-responsabilite",
+     "groupe": "Accord de confidentialité",
+     "titre": "Article 11 — Responsabilité",
+     "court": "11. Responsabilité",
+     "html": "\n<p>Texte fictif de la section « Article 11 — Responsabilité », pour les essais.</p>"
+    },
+    {
+     "id": "nda-contournement",
+     "groupe": "Accord de confidentialité",
+     "titre": "Article 12 — Non-contournement",
+     "court": "12. Non-contournement",
+     "html": "\n<p>Texte fictif de la section « Article 12 — Non-contournement », pour les essais.</p>"
+    },
+    {
+     "id": "nda-droit",
+     "groupe": "Accord de confidentialité",
+     "titre": "Article 13 — Droit applicable et juridiction compétente",
+     "court": "13. Droit applicable",
+     "html": "\n<p>Texte fictif de la section « Article 13 — Droit applicable et juridiction compétente », pour les essais.</p>"
+    },
+    {
+     "id": "nda-acceptation",
+     "groupe": "Accord de confidentialité",
+     "titre": "Article 14 — Acceptation",
+     "court": "14. Acceptation",
+     "html": "\n<p>Texte fictif de la section « Article 14 — Acceptation », pour les essais.</p>"
+    }
+   ]
+  },
+  {
+   "cle": "paie",
+   "prefixe": "pa",
+   "offre": {
+    "type": "devis",
+    "numero": "209903-31",
+    "emis": "10/11/2026",
+    "valide": "08/01/2027",
+    "annexe": "données et sécurité",
+    "pages": {
+     "devis": 2,
+     "annexe": 1
+    },
+    "titre": "Choix d’un logiciel de paie",
+    "montant": "2 250,00 €",
+    "ttc": "2 700,00 €",
+    "libelle": "choix d’un logiciel de paie",
+    "version": 2,
+    "versions": [
+     {
+      "version": 1,
+      "emis": "10/11/2026"
+     }
+    ],
+    "version_du": "08/12/2026",
+    "client": {
+     "nom": "Menuiserie Exemple",
+     "pour": "Menuiserie Exemple",
+     "adresse": "3 place de l’Exemple, 35000 Nantes"
+    }
+   },
+   "sections": [
+    {
+     "id": "pa-resume",
+     "classe": "resume",
+     "groupe": "Choix d’un logiciel de paie",
+     "titre": "Résumé",
+     "html": "\n<p>Texte fictif de la section « Résumé », pour les essais.</p>"
+    },
+    {
+     "id": "pa-lignes",
+     "groupe": "Choix d’un logiciel de paie",
+     "titre": "Prestation",
+     "html": "\n<table class=\"lignes\">\n  <thead><tr><th>Prestation</th><th class=\"num\">Montant HT</th></tr></thead>\n  <tbody>\n    <tr><td><strong>Prestation fictive</strong>\n      <p>Texte d’essai, sans client réel.</p></td>\n      <td class=\"num\">2 250,00 €</td></tr>\n  </tbody>\n  <tfoot>\n    <tr><td>Total HT</td><td class=\"num\">2 250,00 €</td></tr>\n    <tr class=\"ttc\"><td>Total TTC</td><td class=\"num\">2 700,00 €</td></tr>\n  </tfoot>\n</table>"
+    },
+    {
+     "id": "pa-conditions",
+     "classe": "conditions",
+     "groupe": "Choix d’un logiciel de paie",
+     "titre": "Conditions",
+     "html": "\n<ul>\n  <li>Acompte de 30 % à la commande.</li>\n  <li>Délais comptés à partir de la commande.</li>\n</ul>"
+    }
+   ]
+  },
+  {
+   "cle": "registre",
+   "prefixe": "rg",
+   "offre": {
+    "type": "devis",
+    "numero": "209903-32",
+    "emis": "10/11/2026",
+    "valide": "10/12/2026",
+    "annexe": "données et sécurité",
+    "pages": {
+     "devis": 2,
+     "annexe": 1
+    },
+    "titre": "Registre des interventions",
+    "montant": "2 500,00 €",
+    "ttc": "3 000,00 €",
+    "libelle": "registre des interventions",
+    "client": {
+     "nom": "Travaux Exemple",
+     "pour": "Travaux Exemple",
+     "adresse": "2 avenue de l’Exemple, 69000 Lyon"
+    }
+   },
+   "sections": [
+    {
+     "id": "rg-resume",
+     "classe": "resume",
+     "groupe": "Registre des interventions",
+     "titre": "Résumé",
+     "html": "\n<p>Texte fictif de la section « Résumé », pour les essais.</p>"
+    },
+    {
+     "id": "rg-lignes",
+     "groupe": "Registre des interventions",
+     "titre": "Prestations",
+     "html": "\n<table class=\"lignes\">\n  <thead><tr><th>Prestation</th><th class=\"num\">Montant HT</th></tr></thead>\n  <tbody>\n    <tr><td><strong>Prestation fictive</strong>\n      <p>Texte d’essai, sans client réel.</p></td>\n      <td class=\"num\">2 500,00 €</td></tr>\n  </tbody>\n  <tfoot>\n    <tr><td>Total HT</td><td class=\"num\">2 500,00 €</td></tr>\n    <tr class=\"ttc\"><td>Total TTC</td><td class=\"num\">3 000,00 €</td></tr>\n  </tfoot>\n</table>"
+    },
+    {
+     "id": "rg-conditions",
+     "classe": "conditions",
+     "groupe": "Registre des interventions",
+     "titre": "Conditions",
+     "html": "\n<ul>\n  <li>Acompte de 30 % à la commande.</li>\n  <li>Délais comptés à partir de la commande.</li>\n</ul>"
+    }
+   ]
+  },
+  {
+   "cle": "lienagenda",
+   "prefixe": "ag",
+   "offre": {
+    "type": "devis",
+    "numero": "209903-33",
+    "emis": "24/11/2026",
+    "valide": "30/12/2026",
+    "chapeau": "Outils de gestion",
+    "annexe": "besoins détaillés",
+    "pages": {
+     "devis": 2,
+     "annexe": 10
+    },
+    "titre": "Lien avec l’agenda partagé",
+    "montant": "2 750,00 €",
+    "ttc": "3 300,00 €",
+    "libelle": "lien avec l’agenda partagé",
+    "client": {
+     "nom": "Groupe Exemple",
+     "pour": "le Groupe Exemple",
+     "adresse": "1 rue de l’Exemple, 75000 Paris",
+     "logo": "/logos/exemple.png"
+    }
+   },
+   "sections": [
+    {
+     "id": "ag-resume",
+     "classe": "resume",
+     "groupe": "Lien avec l’agenda partagé",
+     "titre": "Résumé",
+     "html": "\n<p>Texte fictif de la section « Résumé », pour les essais.</p>"
+    },
+    {
+     "id": "ag-lignes",
+     "groupe": "Lien avec l’agenda partagé",
+     "titre": "Prestations",
+     "html": "\n<table class=\"lignes\">\n  <thead><tr><th>Prestation</th><th class=\"num\">Montant HT</th></tr></thead>\n  <tbody>\n    <tr><td><strong>Prestation fictive</strong>\n      <p>Texte d’essai, sans client réel.</p></td>\n      <td class=\"num\">2 750,00 €</td></tr>\n  </tbody>\n  <tfoot>\n    <tr><td>Total HT</td><td class=\"num\">2 750,00 €</td></tr>\n    <tr class=\"ttc\"><td>Total TTC</td><td class=\"num\">3 300,00 €</td></tr>\n  </tfoot>\n</table>"
+    },
+    {
+     "id": "ag-conditions",
+     "classe": "conditions",
+     "groupe": "Lien avec l’agenda partagé",
+     "titre": "Conditions",
+     "html": "\n<ul>\n  <li>Acompte de 30 % à la commande.</li>\n  <li>Délais comptés à partir de la commande.</li>\n</ul>"
+    }
+   ]
+  },
+  {
+   "cle": "marge",
+   "prefixe": "mg",
+   "offre": {
+    "type": "devis",
+    "numero": "209902-23",
+    "emis": "20/10/2026",
+    "valide": "08/12/2026",
+    "chapeau": "Outils de gestion",
+    "annexe": "schéma d’ensemble",
+    "pages": {
+     "devis": 2,
+     "annexe": 1
+    },
+    "titre": "Marge de chaque commande",
+    "montant": "3 000,00 €",
+    "ttc": "3 600,00 €",
+    "libelle": "planning des équipes",
+    "version": 2,
+    "versions": [
+     {
+      "version": 1,
+      "emis": "20/10/2026"
+     }
+    ],
+    "version_du": "24/11/2026",
+    "client": {
+     "nom": "Groupe Exemple",
+     "pour": "le Groupe Exemple",
+     "adresse": "1 rue de l’Exemple, 75000 Paris",
+     "logo": "/logos/exemple.png"
+    }
+   },
+   "sections": [
+    {
+     "id": "mg-resume",
+     "classe": "resume",
+     "groupe": "Marge de chaque commande",
+     "titre": "Résumé",
+     "html": "\n<p>Texte fictif de la section « Résumé », pour les essais.</p>"
+    },
+    {
+     "id": "mg-lignes",
+     "groupe": "Marge de chaque commande",
+     "titre": "Prestations",
+     "html": "\n<table class=\"lignes\">\n  <thead><tr><th>Prestation</th><th class=\"num\">Montant HT</th></tr></thead>\n  <tbody>\n    <tr><td><strong>Prestation fictive</strong>\n      <p>Texte d’essai, sans client réel.</p></td>\n      <td class=\"num\">3 000,00 €</td></tr>\n  </tbody>\n  <tfoot>\n    <tr><td>Total HT</td><td class=\"num\">3 000,00 €</td></tr>\n    <tr class=\"ttc\"><td>Total TTC</td><td class=\"num\">3 600,00 €</td></tr>\n  </tfoot>\n</table>"
+    },
+    {
+     "id": "mg-conditions",
+     "classe": "conditions",
+     "groupe": "Marge de chaque commande",
+     "titre": "Conditions",
+     "html": "\n<ul>\n  <li>Acompte de 30 % à la commande.</li>\n  <li>Délais comptés à partir de la commande.</li>\n</ul>"
+    }
+   ]
+  },
+  {
+   "cle": "cloture",
+   "prefixe": "cl",
+   "offre": {
+    "type": "devis",
+    "numero": "209902-24",
+    "emis": "20/10/2026",
+    "valide": "08/12/2026",
+    "chapeau": "Outils de gestion",
+    "annexe": "schéma d’ensemble",
+    "pages": {
+     "devis": 2,
+     "annexe": 1
+    },
+    "titre": "Clôture des commandes",
+    "montant": "3 250,00 €",
+    "ttc": "3 900,00 €",
+    "libelle": "planning des équipes",
+    "version": 2,
+    "versions": [
+     {
+      "version": 1,
+      "emis": "20/10/2026"
+     }
+    ],
+    "version_du": "24/11/2026",
+    "client": {
+     "nom": "Groupe Exemple",
+     "pour": "le Groupe Exemple",
+     "adresse": "1 rue de l’Exemple, 75000 Paris",
+     "logo": "/logos/exemple.png"
+    }
+   },
+   "sections": [
+    {
+     "id": "cl-resume",
+     "classe": "resume",
+     "groupe": "Clôture des commandes",
+     "titre": "Résumé",
+     "html": "\n<p>Texte fictif de la section « Résumé », pour les essais.</p>"
+    },
+    {
+     "id": "cl-lignes",
+     "groupe": "Clôture des commandes",
+     "titre": "Prestations",
+     "html": "\n<table class=\"lignes\">\n  <thead><tr><th>Prestation</th><th class=\"num\">Montant HT</th></tr></thead>\n  <tbody>\n    <tr><td><strong>Prestation fictive</strong>\n      <p>Texte d’essai, sans client réel.</p></td>\n      <td class=\"num\">3 250,00 €</td></tr>\n  </tbody>\n  <tfoot>\n    <tr><td>Total HT</td><td class=\"num\">3 250,00 €</td></tr>\n    <tr class=\"ttc\"><td>Total TTC</td><td class=\"num\">3 900,00 €</td></tr>\n  </tfoot>\n</table>"
+    },
+    {
+     "id": "cl-conditions",
+     "classe": "conditions",
+     "groupe": "Clôture des commandes",
+     "titre": "Conditions",
+     "html": "\n<ul>\n  <li>Acompte de 30 % à la commande.</li>\n  <li>Délais comptés à partir de la commande.</li>\n</ul>"
+    }
+   ]
+  },
+  {
+   "cle": "devis",
+   "prefixe": "dc",
+   "offre": {
+    "type": "devis",
+    "numero": "209902-26",
+    "emis": "20/10/2026",
+    "valide": "08/12/2026",
+    "chapeau": "Outils de gestion",
+    "annexe": "schéma d’ensemble",
+    "pages": {
+     "devis": 2,
+     "annexe": 1
+    },
+    "titre": "Archivage des factures",
+    "montant": "3 500,00 €",
+    "ttc": "4 200,00 €",
+    "libelle": "planning des équipes",
+    "version": 2,
+    "versions": [
+     {
+      "version": 1,
+      "emis": "20/10/2026"
+     }
+    ],
+    "version_du": "24/11/2026",
+    "client": {
+     "nom": "Groupe Exemple",
+     "pour": "le Groupe Exemple",
+     "adresse": "1 rue de l’Exemple, 75000 Paris",
+     "logo": "/logos/exemple.png"
+    }
+   },
+   "sections": [
+    {
+     "id": "dc-resume",
+     "classe": "resume",
+     "groupe": "Archivage des factures",
+     "titre": "Résumé",
+     "html": "\n<p>Texte fictif de la section « Résumé », pour les essais.</p>"
+    },
+    {
+     "id": "dc-lignes",
+     "groupe": "Archivage des factures",
+     "titre": "Prestations",
+     "html": "\n<table class=\"lignes\">\n  <thead><tr><th>Prestation</th><th class=\"num\">Montant HT</th></tr></thead>\n  <tbody>\n    <tr><td><strong>Prestation fictive</strong>\n      <p>Texte d’essai, sans client réel.</p></td>\n      <td class=\"num\">3 500,00 €</td></tr>\n  </tbody>\n  <tfoot>\n    <tr><td>Total HT</td><td class=\"num\">3 500,00 €</td></tr>\n    <tr class=\"ttc\"><td>Total TTC</td><td class=\"num\">4 200,00 €</td></tr>\n  </tfoot>\n</table>"
+    },
+    {
+     "id": "dc-conditions",
+     "classe": "conditions",
+     "groupe": "Archivage des factures",
+     "titre": "Conditions",
+     "html": "\n<ul>\n  <li>Acompte de 30 % à la commande.</li>\n  <li>Délais comptés à partir de la commande.</li>\n</ul>"
+    }
+   ]
+  }
+ ]
+}

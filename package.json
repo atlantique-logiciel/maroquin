@@ -1,0 +1,14 @@
+{
+  "name": "maroquin",
+  "private": true,
+  "description": "Maroquin: a Cloudflare Worker that publishes quotes and agreements as web pages and has them signed with Documenso. Deployed through scripts/deploy only, never with wrangler deploy by hand.",
+  "license": "MIT",
+  "type": "module",
+  "scripts": {
+    "test": "for f in tests/*.test.mjs; do node \"$f\" || exit 1; done",
+    "deploy": "scripts/deploy"
+  },
+  "devDependencies": {
+    "wrangler": "4.128.0"
+  }
+}

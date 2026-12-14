@@ -1,0 +1,56 @@
+#!/usr/bin/env bash
+# Nightly export of the Maroquin D1 database, and copy of the documents in R2, set up on 2026-10-20 (2026-10-19 review: four
+# manual exports in three weeks, and Cloudflare's Time Travel as the only safety net, 30 days). Started by
+# maroquin-export.timer at 05:00, before the nightly backup of the operations machine, which includes ~/.local/state/offre-ecrin.
+# File: ~/.local/state/offre-ecrin/exports/nuit-YYYYMMDD.sql, seven kept. The pre-deployment exports
+# (scripts/deploy) are all kept.
+# Failure: alert maroquin/export-base (~/bin/alerte, email to the issuer), ✅ at the next successful export.
+set -uo pipefail
+RACINE=$(cd "$(dirname "$0")/.." && pwd)
+DOSSIER="$HOME/.local/state/offre-ecrin/exports"
+CIBLE="$DOSSIER/nuit-$(date +%Y%m%d).sql"
+JOURNAL="$HOME/.local/state/offre-ecrin/export.log"
+CLE=maroquin/export-base
+SOURCE="$(hostname) · offre-ecrin/scripts/export-db"
+
+mkdir -p "$DOSSIER" && chmod 700 "$DOSSIER"
+
+# Client documents in R2, since December 2026: R2 has no Time Travel. The working copy
+# (~/.local/state/offre-ecrin/documents) pulls the R2 objects it lacks, overwriting nothing, then the check compares the
+# database, the catalog, R2 and the copy. The nightly backup includes the copy. Failure: alert maroquin/documents, separate
+# from the database one, and the database export goes on.
+documents() {
+    local cle=maroquin/documents sortie controle
+    if sortie=$("$RACINE/scripts/documents" pull 2>&1) && controle=$("$RACINE/scripts/documents" verify 2>&1); then
+        printf '%s ok : documents, %s ; %s\n' "$(date '+%F %T')" "$(printf '%s' "$sortie" | tail -1)" "$(printf '%s' "$controle" | tail -1)" >> "$JOURNAL"
+        "$HOME/bin/alerte" retabli "$cle" --source "$SOURCE" >/dev/null 2>&1 || true
+    else
+        printf '%s échec : documents\n' "$(date '+%F %T')" >> "$JOURNAL"
+        "$HOME/bin/alerte" envoyer "$cle" "Maroquin : documents de R2 en écart ou injoignables" \
+            --corps "$(printf '%s\n%s' "$sortie" "${controle:-}" | tail -15)"$'\n\n'"→ relancer : $RACINE/scripts/documents pull, puis verify" \
+            --source "$SOURCE" >/dev/null 2>&1 || true
+    fi
+}
+documents
+echec() {
+    printf '%s échec : %s\n' "$(date '+%F %T')" "$1" >> "$JOURNAL"
+    "$HOME/bin/alerte" envoyer "$CLE" "Maroquin : export de nuit de la base en échec" \
+        --corps "$1"$'\n\n'"La base n’a plus de copie du jour hors de Cloudflare."$'\n'"→ relancer : $RACINE/scripts/export-db" \
+        --source "$SOURCE" >/dev/null 2>&1 || true
+    rm -f "$CIBLE.part"
+    echo "échec : $1" >&2
+    exit 1
+}
+
+CLOUDFLARE_API_TOKEN=$(cat "$HOME/.config/offre-ecrin/cloudflare-token" 2>/dev/null) || echec "jeton Cloudflare illisible"
+export CLOUDFLARE_API_TOKEN WRANGLER_SEND_METRICS=false
+[ -x "$RACINE/node_modules/.bin/wrangler" ] || echec "wrangler absent de $RACINE/node_modules : npm ci"
+BASE=$(python3 "$RACINE/scripts/settings.py" db) || echec "wrangler.toml illisible"
+sortie=$("$RACINE/node_modules/.bin/wrangler" d1 export "$BASE" --remote --output "$CIBLE.part" 2>&1) \
+    || echec "wrangler d1 export : $(printf '%s' "$sortie" | tail -3)"
+grep -q 'CREATE TABLE' "$CIBLE.part" || echec "export sans schéma ($(wc -c < "$CIBLE.part") octets)"
+mv "$CIBLE.part" "$CIBLE" && chmod 600 "$CIBLE"
+# Seven nightly exports kept, the most recent ones.
+ls -1t "$DOSSIER"/nuit-*.sql 2>/dev/null | tail -n +8 | xargs -r rm -f --
+printf '%s ok : %s, %s octets\n' "$(date '+%F %T')" "$CIBLE" "$(wc -c < "$CIBLE")" >> "$JOURNAL"
+"$HOME/bin/alerte" retabli "$CLE" --source "$SOURCE" >/dev/null 2>&1 || true

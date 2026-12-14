@@ -1,0 +1,914 @@
+#!/usr/bin/env python3
+"""Publishing an Indy quote to Maroquin, since 2026-10-20 (batch 4 of the 2026-10-19 review, 2026-10-20).
+
+    scripts/maroquin show <numéro>                 the quote read from Indy, the generated module, compared with the hand-written quote
+    scripts/maroquin publish <numéro> [options]    files, module, going live, envelope, pages of the signer and the readers
+    scripts/maroquin reissue <numéro> [--annex]    after "Modifier le devis" (Edit the quote) in Indy: next version, new envelopes,
+                                                   co-signers included, switchover
+    scripts/maroquin cosign <numéro> --signer … --email … [--role …] [--service …]
+                                                   possible co-signer: their envelope, their page; the first signature counts
+
+Indy is authoritative for the number, the dates, the amounts, the PDF and the table of services. The summary and the
+conditions stay hand-written, in two HTML files (--summary, --conditions); failing that, Indy's introduction and payment
+conditions. Sources stored in ~/.local/state/offre-ecrin/devis/<numéro>/: publication.json, resume.html,
+conditions.html, annexe.pdf, journal.log. An interrupted publication resumes where it stopped, with the same command.
+
+Client documents outside the repo since December 2026: files, logo and catalog entry go into the working
+copy (~/.local/state/offre-ecrin/documents/), then into R2, under the scripts/deploy lock. No commit and no
+deployment: the document is live as soon as the catalog is uploaded. Details: scripts/r2.py.
+Known clients: ~/.local/state/offre-ecrin/clients.json, by SIRET: their name and its article, address and logo, the
+folder of their files, and the default readers of the quotes addressed to their domain.
+
+Two gates are never crossed here: issuing the quote in Indy, and the email that announces it to the client.
+Indy is accessed read-only, through a Chrome already signed in to Indy, reached over CDP: `INDY_CDP`, 127.0.0.1:9447 by default.
+Never by replaying an Indy session cookie taken from another browser: Indy rotates it, and the session dies on both
+sides.
+"""
+import argparse
+import datetime as dt
+import hashlib
+import json
+import os
+import re
+import secrets
+import shutil
+import string
+import subprocess
+import sys
+import tempfile
+import unicodedata
+import urllib.request
+from pathlib import Path
+from zoneinfo import ZoneInfo
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / 'scripts'))
+import r2 as R  # noqa: E402
+import lock  # noqa: E402
+from settings import DB, SITE, ops  # noqa: E402  wrangler.toml and exploitation.toml, out of git
+QUOTES = R.SOURCES
+DOCS = R.DOCUMENTS
+CLIENTS = R.STATE / 'clients.json'
+CDP = os.environ.get('INDY_CDP', 'http://127.0.0.1:9447')
+DOCUMENSO = Path.home() / '.config/offre-ecrin/documenso-outils'   # tools of the Documenso instance, outside the repo
+TOKENS = Path.home() / '.config/offre-ecrin/jetons.json'
+CF_TOKEN = Path.home() / '.config/offre-ecrin/cloudflare-token'
+PARIS = ZoneInfo('Europe/Paris')
+F, N = ' ', ' '
+
+
+def say(text):
+    print(f'[{dt.datetime.now(PARIS):%H:%M:%S}] {text}', flush=True)
+
+
+def stop(text):
+    sys.exit(f'⛔ {text}')
+
+
+def client_key(name):
+    """A client's key, the same as cleClient in src/clients.js: "Société Exemple" → "societe-exemple"."""
+    unaccented = ''.join(c for c in unicodedata.normalize('NFD', name or '') if not unicodedata.combining(c))
+    return re.sub(r'[^a-z0-9]+', '-', unaccented.lower()).strip('-')
+
+
+# ─── Indy, read-only ─────────────────────────────────────────────────────────
+def indy(paths):
+    """Indy API responses, read from a page of the app: [(status, type, bytes)]."""
+    from playwright.sync_api import sync_playwright
+    with sync_playwright() as p:
+        try:
+            b = p.chromium.connect_over_cdp(CDP)
+        except Exception:
+            stop(f'Chrome connecté à Indy injoignable à {CDP} : voir l’en-tête du script, deux voies vers Indy')
+        pg = b.contexts[0].new_page()
+        try:
+            pg.goto('https://app.indy.fr/facturation/devis', wait_until='commit', timeout=90000)
+            pg.wait_for_timeout(4000)
+            outputs = []
+            for c in paths:
+                r = pg.evaluate("""async (c) => { const r = await fetch(c, {credentials: 'include'}); const a = new Uint8Array(await r.arrayBuffer());
+                  let s = ''; for (let i = 0; i < a.length; i += 8192) s += String.fromCharCode(...a.subarray(i, i + 8192));
+                  return [r.status, r.headers.get('content-type') || '', btoa(s)]; }""", c)
+                import base64
+                outputs.append((r[0], r[1], base64.b64decode(r[2])))
+            return outputs
+        finally:
+            pg.close()
+
+
+def read_quote(number):
+    (status, _, body), = indy(['/api/facturation/quotations'])
+    if status == 401:
+        stop('session Indy expirée : se reconnecter à Indy dans le navigateur, puis relancer')
+    if status != 200:
+        stop(f'Indy, liste des devis : {status}')
+    found = [q for q in json.loads(body) if q.get('fullNumber') == number]
+    if len(found) != 1:
+        stop(f'devis {number} : {len(found)} dans Indy, un seul attendu')
+    return found[0]
+
+
+def pdf_of_quote(q):
+    (status, kind, raw_bytes), = indy([f"/api/facturation/quotations/{q['id']}/documents/quotation"])
+    if status != 200 or not raw_bytes.startswith(b'%PDF'):
+        stop(f'PDF du devis {q["fullNumber"]} : {status} {kind}')
+    return raw_bytes
+
+
+# ─── Module generation ───────────────────────────────────────────────────────
+def amount(cents):
+    """Indy cents → amount in euros, two decimals, narrow no-break spaces for thousands and before the symbol."""
+    e, c = divmod(int(cents), 100)
+    return f"{e:,}".replace(',', F) + f',{c:02d}{F}€'
+
+
+def day(iso):
+    a, m, j = iso[:10].split('-')
+    return f'{j}/{m}/{a}'
+
+
+INLINE = re.compile(r'</?(strong|em|br|a)(\s+href="[^"<>]*")?\s*/?>', re.I)
+
+
+def clean(h):
+    """Formatting tags only: bold, italic, line break, link. Everything else is dropped, its text is kept."""
+    kept = {}
+    def put(m):
+        kept[f'\x00{len(kept)}\x00'] = m.group(0)
+        return f'\x00{len(kept) - 1}\x00'
+    t = INLINE.sub(put, h)
+    t = re.sub(r'<[^>]+>', '', t)
+    for k, v in kept.items():
+        t = t.replace(k, v)
+    return t.replace('&nbsp;', N).strip()
+
+
+def description(h):
+    """Description of an Indy line: one paragraph stays a paragraph, several become a list, as on the
+    hand-written quotes."""
+    chunks = [clean(p) for p in re.findall(r'<p[^>]*>(.*?)</p>', h or '', re.S)] or ([clean(h)] if (h or '').strip() else [])
+    chunks = [m for m in chunks if m]
+    if not chunks:
+        return ''
+    if len(chunks) == 1:
+        return f'\n      <p>{chunks[0]}</p>'
+    return '\n      <ul>' + '\n      '.join(f'<li>{m}</li>' for m in chunks) + '</ul>'
+
+
+def table(q, column='Prestation', header='Montant HT'):
+    rates = {l['vatRate'] for l in q['lines']}
+    if len(rates) != 1:
+        stop(f'devis {q["fullNumber"]} : plusieurs taux de TVA, {sorted(rates)} : non pris en charge')
+    # A quantity other than 1 is stated after the name, with the unit price: ", 4 x <unit price>", as on Indy's PDF.
+    quantity = lambda l: '' if float(l.get('quantity') or 1) == 1 else f", {float(l['quantity']):g} x {amount(l['unitPriceHTInCents'])}"
+    # Optional Indy line (optionalStatus PENDING): left out of the totals, labeled "En option" (Optional), as on Indy's PDF,
+    # and the pre-tax total with it as the last line. Example: a variant priced as a deduction.
+    option = lambda l: l.get('optionalStatus') == 'PENDING'
+    name = lambda l: (lambda n: f'En option, {n[:1].lower()}{n[1:]}' if option(l) else n)(clean(l['name']))
+    lines = ''.join(
+        f"\n    <tr><td><strong>{name(l)}</strong>{quantity(l)}{description(l.get('description'))}</td>"
+        f"\n      <td class=\"num\">{amount(l['totals']['totalHTWithAllDiscounts'])}</td></tr>" for l in q['lines'])
+    vat = q['totalTTC'] - q['totalHT']
+    with_option = q['totalHT'] + sum(l['totals']['totalHTWithAllDiscounts'] for l in q['lines'] if option(l))
+    option_line = (f'\n    <tr><td>Total HT avec l’option</td><td class="num">{amount(with_option)}</td></tr>'
+                    if any(option(l) for l in q['lines']) else '')
+    return (f'\n<table class="lignes">\n  <thead><tr><th>{column}</th><th class="num">{header}</th></tr></thead>\n  <tbody>{lines}\n  </tbody>'
+            f'\n  <tfoot>\n    <tr><td>Total HT</td><td class="num">{amount(q["totalHT"])}</td></tr>'
+            f'\n    <tr><td>TVA {rates.pop():g}{F}%</td><td class="num">{amount(vat)}</td></tr>'
+            f'\n    <tr class="ttc"><td>Total TTC</td><td class="num">{amount(q["totalTTC"])}</td></tr>{option_line}\n  </tfoot>\n</table>')
+
+
+def issuer_signature(directory):
+    """The issuer's handwritten signature, the same in every files folder: copied from another folder
+    when a new folder lacks it. Without it, deployment refuses the signer's page (2026-11-30)."""
+    signature = directory / 'signature-bp.png'
+    if signature.exists():
+        return
+    others = sorted(DOCS.glob('f/*/signature-bp.png'))
+    if not others:
+        stop(f'signature-bp.png introuvable dans {DOCS}/f/ : la poser à la main dans {directory}')
+    shutil.copy(others[0], signature)
+    say(f'signature de l’émetteur posée dans {directory.name}, copiée de {others[0].parent.name}')
+
+
+def pdf_pages(path):
+    output = subprocess.run(['pdfinfo', str(path)], capture_output=True, text=True, check=True).stdout
+    return int(re.search(r'^Pages:\s+(\d+)', output, re.M).group(1))
+
+
+def known_clients():
+    try:
+        return json.loads(CLIENTS.read_text()).get('clients', [])
+    except FileNotFoundError:
+        return []
+
+
+def known_client(q):
+    """The clients.json entry of the quote's client, by its SIRET, or None."""
+    siret = (q.get('client') or {}).get('siret')
+    return next((c for c in known_clients() if siret and c.get('siret') == siret), None)
+
+
+def files_folder(q, p):
+    """Files folder: --folder, otherwise the known client's one."""
+    d = p.get('folder') or (known_client(q) or {}).get('dossier')
+    if not d or not re.fullmatch(r'[A-Za-z0-9_-]{8,32}', d):
+        stop('dossier des pièces inconnu : --folder, ou le client dans clients.json')
+    return d
+
+
+def client_of(q, p=None):
+    c = q['client']
+    known = known_client(q)
+    if known:
+        return 'connu', known['client']
+    if p and p.get('client_name'):
+        return None, {k: v for k, v in {'nom': p['client_name'], 'pour': p.get('client_for') or p['client_name'],
+                                        'adresse': p.get('client_address') or '', 'logo': p.get('client_logo')}.items() if v}
+    name = ' '.join(m.capitalize() if m.isupper() else m for m in c['companyName'].split())
+    a = c.get('billingAddress') or {}
+    return None, {'nom': name, 'pour': name, 'adresse': f"{a.get('streetName', '')}, {a.get('zipCode', '')}{N}{a.get('city', '')}".strip(', ')}
+
+
+def client_logo(q, p):
+    """The client's logo file in the working copy: its logo, otherwise logos/<clé>.png, like logoDe in src/clients.js."""
+    _, client = client_of(q, p)
+    path = client.get('logo') or f"/logos/{client_key(client['nom'])}.png"
+    return DOCS / path.lstrip('/')
+
+
+def document(q, p, summary, conditions, pages):
+    """The document for the R2 catalog: the offer's entry and its three sections, in installerCatalogue's format."""
+    _, client = client_of(q, p)
+    o = {'type': 'devis', 'numero': q['fullNumber'], 'emis': day(q['issuanceDate']), 'valide': day(q['expirationDate'])}
+    if p.get('kicker'):
+        o['chapeau'] = p['kicker']
+    o |= {'annexe': p['annex_title'], 'pages': pages, 'titre': p['title'], 'montant': amount(q['totalHT']), 'ttc': amount(q['totalTTC']),
+          'libelle': p['label']}
+    # Versions of a reissued quote: the current one, then the ones it replaces, each with its date and its kept PDF.
+    if p.get('version', 1) > 1:
+        o |= {'version': p['version'], 'versions': p['versions']}
+        if p.get('version_du'):
+            o['version_du'] = p['version_du']
+    o['client'] = client
+    title = p['title']
+    sections = [
+        {'id': f"{p['prefix']}-resume", 'classe': 'resume', 'groupe': title, 'titre': 'Résumé', 'html': '\n' + summary.strip()},
+        {'id': f"{p['prefix']}-lignes", 'groupe': title, 'titre': 'Prestations' if len(q['lines']) > 1 else 'Prestation',
+         'html': table(q, p.get('column', 'Prestation'), p.get('amount_header', 'Montant HT'))},
+        {'id': f"{p['prefix']}-conditions", 'classe': 'conditions', 'groupe': title, 'titre': 'Conditions', 'html': '\n' + conditions.strip()},
+    ]
+    return {'cle': p['key'], 'prefixe': p['prefix'], 'indy': q['id'], 'offre': o, 'sections': sections}
+
+
+def validate_catalog(catalog):
+    """The catalog passes the Worker's installerCatalogue: format, unique keys, prefixes and numbers."""
+    with tempfile.NamedTemporaryFile('w', suffix='.json', delete=False) as f:
+        json.dump(catalog, f, ensure_ascii=False)
+    code = ("const m = await import(process.argv[1]); const fs = await import('node:fs');"
+            "m.installCatalog(JSON.parse(fs.readFileSync(process.argv[2], 'utf8')));"
+            "console.log(Object.keys(m.OFFERS).length + ' documents');")
+    r = subprocess.run(['node', '--input-type=module', '-e', code, (ROOT / 'src/content.js').as_uri(), f.name], capture_output=True, text=True)
+    os.unlink(f.name)
+    if r.returncode:
+        stop(f'catalogue refusé par le Worker : {r.stderr.strip()[-300:]}')
+
+
+def put_online(doc, keys):
+    """Under the lock: files and logo uploaded to R2, then the live catalog, read back, with this document in its place.
+    The Worker serves it on the next request."""
+    r2 = R.R2()
+    try:
+        fd = lock.acquire('documents', f"scripts/maroquin, {doc['offre'].get('numero') or doc['cle']}")
+    except lock.Refusal as e:
+        stop(str(e))
+    try:
+        catalog = R.read_catalog(r2)
+        R.put_document(catalog, doc)
+        validate_catalog(catalog)
+        R.write_catalog(catalog)
+        sent = R.send(r2, [*keys, R.CATALOG])
+    except R.R2Error as e:
+        stop(f'R2 : {e}. La même commande reprend.')
+    finally:
+        lock.release(fd)
+    # A --same-version reissue uploads only files, catalog unchanged: say so too.
+    if not sent:
+        say('R2 : rien de neuf à envoyer')
+    else:
+        say(f"R2 : {len(sent)} objet(s) envoyé(s), " + ('catalogue compris' if R.CATALOG in sent else 'catalogue inchangé'))
+
+
+def doc_key(path):
+    """R2 key of a working copy file."""
+    return str(Path(path).relative_to(DOCS))
+
+
+# ─── show ────────────────────────────────────────────────────────────────────
+def show(a):
+    q = read_quote(a.number)
+    say(f"Indy : {q['fullNumber']} « {q['title']} », {q['status']}, {amount(q['totalHT'])} HT, émis le {day(q['issuanceDate'])}, valable au {day(q['expirationDate'])}")
+    for l in q['lines']:
+        say(f"  · {l['name']} : {amount(l['totals']['totalHTWithAllDiscounts'])}")
+    with tempfile.TemporaryDirectory() as t:
+        pdf = Path(t) / 'devis.pdf'
+        pdf.write_bytes(pdf_of_quote(q))
+        pages = {'devis': pdf_pages(pdf), 'annexe': 0}
+        anchor = '{{s1|signature' in subprocess.run(['pdftotext', str(pdf), '-'], capture_output=True, text=True).stdout
+        say(f"PDF : {pages['devis']} pages, ancre de signature {'présente' if anchor else 'ABSENTE'}")
+        p = {'key': 'apercu', 'prefix': 'zz', 'label': '', 'title': a.title or q['title'], 'annex_title': '', 'column': a.column, 'amount_header': a.amount_header}
+        g = document(q, p, '<p>(résumé)</p>', '<p>(conditions)</p>', pages)
+        if a.print:
+            print(json.dumps(g, ensure_ascii=False, indent=1))
+    # Comparison with the catalog document of the same number, if any: same amounts, dates, pages, same table.
+    try:
+        catalog = json.loads((DOCS / R.CATALOG).read_text())
+    except FileNotFoundError:
+        print(f'pas de catalogue dans {DOCS} : scripts/documents pull')
+        return 0
+    d = next((x for x in catalog['documents'] if x['offre'].get('numero') == g['offre']['numero']), None)
+    if not d:
+        print('aucun document de ce numéro au catalogue')
+        return 0
+    n = lambda t: re.sub(r'\s+', ' ', re.sub(r'[\u202f\u00a0]', ' ', re.sub(r'<[^>]+>', ' ', str(t or '')))).strip()
+    o = d['offre']
+    discrepancies = [f"{k} : {o.get(k)} ≠ {g['offre'].get(k)}" for k in ('numero', 'emis', 'valide', 'montant', 'ttc') if n(o.get(k)) != n(g['offre'].get(k))]
+    if (o.get('pages') or {}).get('devis') != g['offre']['pages']['devis']:
+        discrepancies.append(f"pages du devis : {(o.get('pages') or {}).get('devis')} ≠ {g['offre']['pages']['devis']}")
+    body = lambda h: n(re.sub(r'<thead>.*?</thead>', '', h, flags=re.S))
+    before = next((x['html'] for x in d['sections'] if x['id'].endswith('-lignes')), '')
+    gen = next(x['html'] for x in g['sections'] if x['id'].endswith('-lignes'))
+    if body(before) != body(gen):
+        discrepancies.append(f'tableau : {body(before)}\n   ≠ {body(gen)}')
+    print(f"ÉCARTS avec « {d['cle']} » :\n - " + '\n - '.join(discrepancies) if discrepancies else f"conforme au document « {d['cle']} » : montants, dates, pages, tableau")
+    return 1 if discrepancies else 0
+
+
+# ─── publish ─────────────────────────────────────────────────────────────────
+class Log:
+    """devis/<numéro>/journal.log and etat.json: the completed steps, to resume an interrupted publication."""
+    def __init__(self, number):
+        self.folder = QUOTES / number
+        self.folder.mkdir(parents=True, exist_ok=True)
+        self.state_file = self.folder / 'etat.json'
+        self.state = json.loads(self.state_file.read_text()) if self.state_file.exists() else {}
+
+    def done(self, step):
+        return step in self.state
+
+    def record(self, step, value=True):
+        self.state[step] = value
+        self.state_file.write_text(json.dumps(self.state, ensure_ascii=False, indent=1))
+        with open(self.folder / 'journal.log', 'a') as f:
+            f.write(f'{dt.datetime.now(PARIS):%d/%m %H:%M:%S} {step} : {json.dumps(value, ensure_ascii=False) if value is not True else "fait"}\n')
+        say(f'✓ {step}')
+
+
+def cf_env():
+    return dict(os.environ, CLOUDFLARE_API_TOKEN=CF_TOKEN.read_text().strip())
+
+
+def d1(sql, args=()):
+    """A query on the production D1 database; bound values passed as parameters, never in the text."""
+    command = [str(ROOT / 'node_modules/.bin/wrangler'), 'd1', 'execute', DB, '--remote', '--json', '--command', sql]
+    if args:
+        stop('d1 : valeurs liées non prises en charge par wrangler, passer par d1_fichier')
+    r = subprocess.run(command, cwd=ROOT, env=cf_env(), capture_output=True, text=True)
+    if r.returncode:
+        stop(f'D1 : {r.stderr.strip()[-300:]}')
+    return json.loads(r.stdout)[0]['results']
+
+
+def sql_text(v):
+    return 'NULL' if v is None else str(v) if isinstance(v, int) else "'" + str(v).replace("'", "''") + "'"
+
+
+def token():
+    a = string.ascii_letters + string.digits
+    return ''.join(secrets.choice(a) for _ in range(24))
+
+
+def readers(values):
+    output = []
+    for v in values or []:
+        m = re.fullmatch(r'\s*(.+?)\s*<([^<>\s]+@[^<>\s]+)>\s*', v)
+        if not m:
+            stop(f'--reader « {v} » : attendu « Prénom Nom <adresse> »')
+        output.append((m.group(1), m.group(2).lower()))
+    return output
+
+
+def with_management(email, given, test):
+    """Readers from --reader, then the default readers of the known client whose domain is the signer's: its default
+    readers (2026-11-02). A test page gets none."""
+    domain = email.rsplit('@', 1)[-1]
+    known = next((c for c in known_clients() if c.get('domaine') == domain), None)
+    if test or not known:
+        return given
+    already = {email} | {e for _, e in given}
+    return given + [(n, e) for n, e in known.get('lecteurs', []) if e not in already]
+
+
+def publish(a):
+    number = a.number
+    j = Log(number)
+    folder = j.folder
+    pub_f = folder / 'publication.json'
+    if pub_f.exists():
+        p = json.loads(pub_f.read_text())
+        say(f'reprise de la publication de {number}, étapes faites : {", ".join(j.state) or "aucune"}')
+    else:
+        for o in ('key', 'prefix', 'label', 'title', 'annex', 'annex_title', 'signer', 'email'):
+            if not getattr(a, o):
+                stop(f'--{o.replace("_", "-")} manquant')
+        p = {k: getattr(a, k) for k in ('key', 'prefix', 'label', 'title', 'kicker', 'annex_title', 'signer', 'email', 'role', 'service', 'column', 'amount_header', 'folder',
+                                        'client_name', 'client_for', 'client_address', 'client_logo')}
+        p['email'] = p['email'].lower()
+        p['readers'] = with_management(p['email'], readers(a.reader), bool(a.test))
+        p['test'] = bool(a.test)
+        if not re.fullmatch(r'[a-z]{2,16}', p['key']) or not re.fullmatch(r'[a-z]{2,4}', p['prefix']):
+            stop('--key en minuscules, 2 à 16 lettres ; --prefix, 2 à 4 lettres')
+        shutil.copy(a.annex, folder / 'annexe.pdf')
+        (folder / 'resume.html').write_text(Path(a.summary).read_text() if a.summary else '')
+        (folder / 'conditions.html').write_text(Path(a.conditions).read_text() if a.conditions else '')
+        pub_f.write_text(json.dumps(p, ensure_ascii=False, indent=1))
+
+    # 1. Indy: the quote issued, not yet signed
+    q = read_quote(number)
+    if q['status'] != 'PENDING':
+        stop(f'devis {number} : statut {q["status"]} dans Indy, émis et en attente attendu')
+    # Client logo, on the tracking page (2026-11-30): checked before any
+    # file, it goes into the quote's commit if it is new.
+    logo = client_logo(q, p)
+    if not logo.exists():
+        stop(f'logo du client introuvable : {logo.relative_to(ROOT)}. Le tirer de son site, en carré blanc de 96 px, '
+             'le poser sous ce nom, puis relancer la même commande.')
+    summary = (folder / 'resume.html').read_text().strip() or clean(q.get('introductionText') or '')
+    conditions = (folder / 'conditions.html').read_text().strip() or f"<ul>\n  <li>{clean(q.get('autresConditionsDePaiement') or '')}</li>\n</ul>"
+    if summary and not summary.startswith('<'):
+        summary = f'<p>{summary}</p>'
+
+    # 2. Files: Indy's PDF, annex, 332 × 470 thumbnails, in f/<dossier>/ of the working copy
+    folder_f = files_folder(q, p)
+    directory = DOCS / 'f' / folder_f
+    quote_pdf, annex_pdf = directory / f'Devis-{number}.pdf', directory / f'Annexe-{number}.pdf'
+    directory.mkdir(parents=True, exist_ok=True)
+    issuer_signature(directory)
+    if not j.done('pieces'):
+        quote_pdf.write_bytes(pdf_of_quote(q))
+        if '{{s1|signature' not in subprocess.run(['pdftotext', str(quote_pdf), '-'], capture_output=True, text=True).stdout:
+            stop(f'{quote_pdf.name} : ancre de signature introuvable')
+        shutil.copy(folder / 'annexe.pdf', annex_pdf)
+        for pdf in (quote_pdf, annex_pdf):
+            base = pdf.with_name(pdf.stem + '-p1')
+            subprocess.run(['pdftoppm', '-png', '-f', '1', '-l', '1', '-singlefile', '-scale-to-x', '332', '-scale-to-y', '470', str(pdf), str(base)], check=True)
+        j.record('pieces', {'devis': pdf_pages(quote_pdf), 'annexe': pdf_pages(annex_pdf)})
+    pages = j.state['pieces']
+
+    # 3. Document in the catalog, files and logo in R2, under the lock: live without deployment
+    doc = document(q, p, summary, conditions, pages)
+    if a.stop_before == 'deploy':
+        (folder / 'document.json').write_text(json.dumps(doc, ensure_ascii=False, indent=1))
+        say(f"Arrêt avant la mise en ligne : pièces posées dans {directory}, document dans {folder / 'document.json'}, rien d’envoyé. "
+             'La même commande, sans --stop-before, reprend.')
+        return 0
+    if not j.done('en-ligne'):
+        keys = [doc_key(f) for f in (quote_pdf, annex_pdf, quote_pdf.with_name(quote_pdf.stem + '-p1.png'),
+                                     annex_pdf.with_name(annex_pdf.stem + '-p1.png'), directory / 'signature-bp.png', logo)]
+        put_online(doc, keys)
+        j.record('en-ligne', dt.datetime.now(PARIS).strftime('%d/%m/%Y %H:%M'))
+
+    if a.stop_before == 'envelope':
+        say('Arrêt avant l’enveloppe : le devis est en ligne, sans page ni enveloppe. La même commande, sans --stop-before, reprend.')
+        return 0
+    # 4. Documenso envelope: quote and annex, email code, only the completion email; expiry at the end of the validity period
+    if not j.done('enveloppe'):
+        name = p['signer'] + (' (essai)' if p['test'] else '')
+        r = subprocess.run(['python3', str(DOCUMENSO / ops('documenso', 'quote_tool')), f"Devis {number} — {p['title']}", str(quote_pdf), str(annex_pdf), name, p['email'], '--distribuer'],
+                           capture_output=True, text=True)
+        env_id = re.search(r'^enveloppe (envelope_[a-z0-9]+)$', r.stdout, re.M)
+        link = re.search(r'lien (https://\S+/sign/[A-Za-z0-9_-]{8,64})', r.stdout)
+        if r.returncode or not env_id or not link:
+            stop(f'enveloppe : {r.stderr.strip()[-300:] or "sortie illisible"}')
+        j.record('enveloppe', {'id': env_id.group(1), 'lien': link.group(1)})
+    if not j.done('echeance'):
+        r = subprocess.run(['python3', str(DOCUMENSO / ops('documenso', 'expiry_tool')), j.state['enveloppe']['id'], day(q['expirationDate']), '--poser'],
+                           capture_output=True, text=True)
+        if r.returncode or 'signataires mis à jour : 1' not in r.stdout:
+            stop(f'échéance de l’enveloppe : {(r.stdout + r.stderr).strip()[-300:]}')
+        j.record('echeance', day(q['expirationDate']))
+
+    if a.stop_before == 'pages':
+        say('Arrêt avant les pages : enveloppe créée, aucune page en base. La même commande, sans --stop-before, reprend.')
+        return 0
+    # 5. Pages of the signer and the readers, sign-in required; keys kept in jetons.json
+    if not j.done('pages'):
+        now = dt.datetime.now(dt.timezone.utc).isoformat(timespec='seconds').replace('+00:00', 'Z')
+        test = ' (essai)' if p['test'] else ''
+        pdf = f"/f/{folder_f}/Devis-{number}.pdf"
+        signer = token()
+        lines = [dict(jeton=signer, nom=f"{p['signer']}{test} — {p['label']}", offre=p['key'], pdf=pdf, lien=j.state['enveloppe']['lien'],
+                       enveloppe=j.state['enveloppe']['id'], cree_le=now, email=p['email'], fonction=p.get('role'), service=p.get('service'), acces_verifie=1)]
+        for name, email in p['readers']:
+            lines.append(dict(jeton=token(), nom=f"{name}{test} — {p['label']}", offre=p['key'], pdf=pdf, enveloppe=j.state['enveloppe']['id'],
+                               cree_le=now, email=email, page_signataire=signer, acces_verifie=1))
+        sql = '\n'.join(f"INSERT INTO destinataire ({', '.join(l)}) VALUES ({', '.join(sql_text(v) for v in l.values())});" for l in lines)
+        with tempfile.NamedTemporaryFile('w', suffix='.sql', delete=False) as f:
+            f.write(sql + '\n')
+        r = subprocess.run([str(ROOT / 'node_modules/.bin/wrangler'), 'd1', 'execute', DB, '--remote', '--file', f.name], cwd=ROOT, env=cf_env(), capture_output=True, text=True)
+        os.unlink(f.name)
+        if r.returncode:
+            stop(f'pages en base : {r.stderr.strip()[-300:]}')
+        if TOKENS.exists():
+            shutil.copy(TOKENS, TOKENS.with_name(f'jetons.json.bak-{dt.datetime.now(PARIS):%Y%m%d-%H%M}'))
+            keys = json.loads(TOKENS.read_text())
+            for l in lines:
+                keys[f"{re.sub(r'[^a-z]', '', l['nom'].split()[0].lower())}_{p['key']}"] = l['jeton']
+            TOKENS.write_text(json.dumps(keys, ensure_ascii=False, indent=1))
+        j.record('pages', {'signataire': signer[:4] + '…', 'lecteurs': len(lines) - 1})
+
+    # 6. Check: the document's fixed address redirects to sign-in, the page can be viewed in the issuer's preview
+    ref = f'D-{number}'
+    r = urllib.request.Request(f'{SITE}/document/{ref}', headers={'User-Agent': 'Mozilla/5.0 maroquin'})
+    class NoRedirect(urllib.request.HTTPRedirectHandler):
+        def redirect_request(self, *x):
+            return None
+    try:
+        urllib.request.build_opener(NoRedirect).open(r, timeout=20)
+        code = 200
+    except urllib.error.HTTPError as e:
+        code = e.code
+    if code != 302:
+        stop(f'{SITE}/document/{ref} : {code}, 302 vers la connexion attendu')
+    j.record('controle', f'/document/{ref} → connexion')
+    say(f"Publié : {SITE}/document/{ref}")
+    say('Reste : l’e-mail au client, en brouillon, avec ce lien.')
+    return 0
+
+
+def live_offer(p):
+    """The document's entry in the live catalog, read back from R2."""
+    catalog = R.read_catalog(R.R2())
+    d = next((x for x in catalog['documents'] if x['cle'] == p['key']), None)
+    if not d:
+        stop(f"document {p['key']} absent du catalogue en ligne")
+    return d['offre']
+
+
+def previous_issuance(p):
+    """Issue date of the live version, read from the catalog: publication.json has carried it only since 2026-10-30."""
+    issued = live_offer(p).get('emis') or ''
+    if not re.fullmatch(r'\d{2}/\d{2}/\d{4}', issued):
+        stop(f"document {p['key']} : date d’émission illisible au catalogue")
+    return issued
+
+
+def documenso():
+    sys.path.insert(0, str(DOCUMENSO))
+    import documenso_new as D
+    D.entite(ops('documenso', 'entity'))
+    return D
+
+
+def digest(path):
+    return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+
+
+def new_envelope(number, p, quote_pdf, annex_pdf, name, email):
+    """Documenso envelope on the quote and its annex, in a signer's name: {'id', 'lien'}. No email on creation."""
+    output = subprocess.run(['python3', str(DOCUMENSO / ops('documenso', 'quote_tool')), f"Devis {number} — {p['title']}", str(quote_pdf), str(annex_pdf),
+                             name + (' (essai)' if p.get('test') else ''), email, '--distribuer'], capture_output=True, text=True)
+    env_id = re.search(r'^enveloppe (envelope_[a-z0-9]+)$', output.stdout, re.M)
+    link = re.search(r'lien (https://\S+/sign/[A-Za-z0-9_-]{8,64})', output.stdout)
+    if output.returncode or not env_id or not link:
+        stop(f'enveloppe neuve de {email} : {output.stderr.strip()[-300:] or "sortie illisible"}')
+    return {'id': env_id.group(1), 'lien': link.group(1)}
+
+
+def put_expiry(env_id, valid_until, who):
+    e = subprocess.run(['python3', str(DOCUMENSO / ops('documenso', 'expiry_tool')), env_id, valid_until, '--poser'], capture_output=True, text=True)
+    if e.returncode or 'signataires mis à jour : 1' not in e.stdout:
+        stop(f'échéance de l’enveloppe neuve de {who} : {(e.stdout + e.stderr).strip()[-300:]}. La même commande reprend.')
+
+
+def delete_old(old):
+    """The old version must no longer be signable, opened or not: envelope deleted without email, its link answers 404.
+    Kept only if its deletion would notify someone, or if not found. Returns the log line."""
+    D = documenso()
+    try:
+        x = D.get(old)
+    except Exception:
+        x = None
+    settings = ((x or {}).get('documentMeta') or {}).get('emailSettings') or {}
+    opened = any(rc.get('readStatus') != 'NOT_OPENED' for rc in (x or {}).get('recipients', []))
+    if x and settings.get('documentDeleted') is False:
+        D._api('POST', '/envelope/delete', json={'envelopeId': old})
+        return f'{old} supprimée'
+    return f"{old} gardée : {'suppression qui préviendrait le client' if x else 'introuvable'}{', ouverte' if opened else ''}"
+
+
+def reissue(a):
+    """Reissue of a quote published by the tool, after "Modifier le devis" (Edit the quote) in Indy: same number, next version.
+    The page says "Version 2 du …, qui remplace celle du …" (Version 2 of …, which replaces the one of …), the replaced
+    version stays available as a PDF. Refused after a signature or a refusal. --same-version corrects without changing the
+    version, before anything is sent to the client. Order: new envelopes first, the signer's then each co-signer's, with
+    their expiry; then files, module and going live; then the switchover in the database; finally the old envelopes
+    deleted. Co-signers supported since 2026-12-11: each keeps their page, with a new envelope on the same files as the
+    signer."""
+    number = a.number
+    folder = QUOTES / number
+    if a.version_date:
+        try:
+            dt.datetime.strptime(a.version_date, '%d/%m/%Y')
+        except ValueError:
+            stop(f'--version-date {a.version_date} : JJ/MM/AAAA attendu')
+    if not (folder / 'publication.json').exists():
+        stop(f'devis {number} : publié à la main, ou jamais publié. La réémission ne vaut que pour un devis publié par cet outil.')
+    p = json.loads((folder / 'publication.json').read_text())
+    if not re.fullmatch(r'[a-z]{2,16}', p['key']):
+        stop('publication.json : clé illisible')
+    j = Log(number)
+    r = j.state.setdefault('reemission', {})
+    # 1. Guards, read from the database
+    pages = d1(f"SELECT jeton, email, nom, cree_le, page_signataire, cosigne, lien, enveloppe, refuse_le FROM destinataire WHERE offre = '{p['key']}' AND retire_le IS NULL")
+    sig = [x for x in pages if not x['page_signataire']]
+    if len(sig) != 1:
+        stop(f'devis {number} : {len(sig)} pages de signataire en base, une attendue')
+    sig = sig[0]
+    if not all(re.fullmatch(r'[A-Za-z0-9_-]{16,64}', x['jeton']) for x in pages):
+        stop('jetons illisibles en base')
+    # Co-signers: the database says which ones, publication.json their names. A discrepancy between the two stops everything.
+    cosigners = sorted((x for x in pages if x['page_signataire'] == sig['jeton'] and x['cosigne']), key=lambda x: (x['email'] or '').lower())
+    names = {c[1].lower(): c[0] for c in p.get('cosigners', [])}
+    in_db = [(x['email'] or '').lower() for x in cosigners]
+    if sorted(in_db) != sorted(names):
+        stop(f"devis {number} : seconds signataires en base ({', '.join(in_db) or 'aucun'}) et dans publication.json "
+             f"({', '.join(names) or 'aucun'}) différents. Rien n’est fait.")
+    tokens = ', '.join(f"'{x['jeton']}'" for x in pages)
+    emails = ', '.join("'" + x['email'].replace("'", "''") + "'" for x in pages if x['email'])
+    visits = d1(f'SELECT COUNT(*) AS n FROM visite WHERE jeton IN ({tokens})')[0]['n']
+    sign_ins = d1(f"SELECT COUNT(*) AS n FROM journal_connexion WHERE email IN ({emails}) AND a > '{sig['cree_le']}'")[0]['n'] if emails else 0
+    # The signature of a document with several signers is stored on the signer's page; the refusal of one, on their own page.
+    signers = ', '.join(f"'{x['jeton']}'" for x in [sig, *cosigners])
+    signed = d1(f'SELECT statut FROM signature WHERE jeton IN ({signers})')
+    refusal = [x['email'] for x in [sig, *cosigners] if x['refuse_le']]
+    # Since 2026-10-30, a quote already read can be reissued too: the version says so, the old one stays available, replaced.
+    # Only a signature or a refusal stops it.
+    if 'gardes' not in r and signed:
+        stop(f'réémission refusée : signature ou refus en base. Le devis est clos : un devis neuf.')
+    if 'gardes' not in r and refusal:
+        stop(f"réémission refusée : refus de {', '.join(refusal)} en base, à regarder avant toute réémission.")
+    if 'gardes' not in r:
+        say(f'{visits} visite(s), {sign_ins} connexion(s) depuis la création : '
+             + ('le devis reste à la même version (--same-version)' if a.same_version else 'nouvelle version, l’ancienne reste consultable'))
+    r['gardes'] = True
+    j.record('reemission', r)
+    # 2. The quote corrected in Indy, its PDF; nothing to do if it has not changed
+    q = read_quote(number)
+    if q['status'] != 'PENDING':
+        stop(f'devis {number} : statut {q["status"]} dans Indy, émis et en attente attendu')
+    dir_f = DOCS / 'f' / files_folder(q, p)
+    quote_pdf, annex_pdf = dir_f / f'Devis-{number}.pdf', dir_f / f'Annexe-{number}.pdf'
+    if a.annex:
+        shutil.copy(a.annex, folder / 'annexe.pdf')
+    new_pdf = folder / 'devis-neuf.pdf'
+    if 'enveloppe' not in r:
+        new_pdf.write_bytes(pdf_of_quote(q))
+        if '{{s1|signature' not in subprocess.run(['pdftotext', str(new_pdf), '-'], capture_output=True, text=True).stdout:
+            stop('PDF corrigé : ancre de signature introuvable')
+        if new_pdf.read_bytes() == quote_pdf.read_bytes() and (folder / 'annexe.pdf').read_bytes() == annex_pdf.read_bytes():
+            new_pdf.unlink()
+            stop(f'devis {number} : PDF et annexe inchangés, rien à réémettre')
+        # 3. The signer's new envelope, before any switchover; hashes of the files, for the co-signers
+        r['enveloppe'] = new_envelope(number, p, new_pdf, folder / 'annexe.pdf', p['signer'], p['email'])
+        r['enveloppe'] |= {'ancienne': sig['enveloppe'], 'empreintes': [digest(new_pdf), digest(folder / 'annexe.pdf')]}
+        j.record('reemission', r)
+    # Its expiry, recorded separately: a recorded envelope whose expiry failed gets it on resume.
+    if 'echeance' not in r:
+        put_expiry(r['enveloppe']['id'], day(q['expirationDate']), p['email'])
+        r['echeance'] = day(q['expirationDate'])
+        j.record('reemission', r)
+    # 3b. New envelope for each co-signer, on the same files, and its expiry. Step 4 moves the new PDF
+    # into the files: a resume after it finds it there. Old envelope and token recorded before the switchover.
+    new_cosigners = r.setdefault('seconds', {})
+    for x in cosigners:
+        email = (x['email'] or '').lower()
+        c = new_cosigners.setdefault(email, {})
+        if 'enveloppe' not in c:
+            source = new_pdf if new_pdf.exists() else quote_pdf
+            if [digest(source), digest(folder / 'annexe.pdf')] != r['enveloppe'].get('empreintes'):
+                stop(f'second signataire {email} : pièces différentes de celles de l’enveloppe du signataire, rien de créé')
+            c['enveloppe'] = new_envelope(number, p, source, folder / 'annexe.pdf', names[email], email)
+            c |= {'ancienne': x['enveloppe'], 'jeton': x['jeton']}
+            j.record('reemission', r)
+        if 'echeance' not in c:
+            put_expiry(c['enveloppe']['id'], day(q['expirationDate']), email)
+            c['echeance'] = day(q['expirationDate'])
+            j.record('reemission', r)
+    # 4. Files replaced, old ones set aside; document regenerated; files and catalog in R2
+    if 'en-ligne' not in r:
+        aside = Path.home() / '.local/state/offre-ecrin' / f'pieces-avant-{dt.datetime.now(PARIS):%Y%m%d-%H%M}-{number}'
+        aside.mkdir(parents=True, exist_ok=True)
+        for f in (quote_pdf, annex_pdf, quote_pdf.with_name(quote_pdf.stem + '-p1.png'), annex_pdf.with_name(annex_pdf.stem + '-p1.png')):
+            if f.exists():
+                shutil.copy(f, aside / f.name)
+        # Replaced version: its PDF stays in the files folder, Devis-<numéro>-v<n>.pdf, served by the page.
+        if not a.same_version and 'version' not in r:
+            n = p.get('version', 1)
+            shutil.copy(quote_pdf, quote_pdf.with_name(f'{quote_pdf.stem}-v{n}.pdf'))
+            p['versions'] = p.get('versions', []) + [{'version': n, 'emis': p.get('version_du') or p.get('emis') or previous_issuance(p)}]
+            p.pop('version_du', None)
+            p['version'] = n + 1
+            r['version'] = p['version']
+            j.record('reemission', r)
+        if new_pdf.exists():
+            shutil.move(str(new_pdf), quote_pdf)
+        p['emis'] = day(q['issuanceDate'])
+        if a.version_date:
+            p['version_du'] = a.version_date
+        (folder / 'publication.json').write_text(json.dumps(p, ensure_ascii=False, indent=1))
+        shutil.copy(folder / 'annexe.pdf', annex_pdf)
+        for pdf in (quote_pdf, annex_pdf):
+            subprocess.run(['pdftoppm', '-png', '-f', '1', '-l', '1', '-singlefile', '-scale-to-x', '332', '-scale-to-y', '470', str(pdf), str(pdf.with_name(pdf.stem + '-p1'))], check=True)
+        summary = (folder / 'resume.html').read_text().strip() or clean(q.get('introductionText') or '')
+        conditions = (folder / 'conditions.html').read_text().strip() or f"<ul>\n  <li>{clean(q.get('autresConditionsDePaiement') or '')}</li>\n</ul>"
+        doc = document(q, p, summary if summary.startswith('<') else f'<p>{summary}</p>', conditions,
+                       {'devis': pdf_pages(quote_pdf), 'annexe': pdf_pages(annex_pdf)})
+        keys = [doc_key(f) for f in (quote_pdf, annex_pdf, quote_pdf.with_name(quote_pdf.stem + '-p1.png'), annex_pdf.with_name(annex_pdf.stem + '-p1.png'),
+                                     *[f for f in (quote_pdf.with_name(f"{quote_pdf.stem}-v{v['version']}.pdf") for v in p.get('versions', [])) if f.exists()])]
+        # Older versions missing from the working copy: already in R2, or reported by scripts/documents verify.
+        put_online(doc, keys)
+        r['en-ligne'] = True
+        j.record('reemission', r)
+    # 5. Switchover in the database: the signer's link and envelope, then each co-signer's, by token; readers,
+    # not co-signers, take the signer's envelope. The queries set fixed values: a resume replays them.
+    e = r['enveloppe']
+    new_cosigners = r.get('seconds', {})
+    if 'bascule' not in r:
+        d1(f"UPDATE destinataire SET lien = '{e['lien']}', enveloppe = '{e['id']}' WHERE jeton = '{sig['jeton']}'")
+        d1(f"UPDATE destinataire SET enveloppe = '{e['id']}' WHERE page_signataire = '{sig['jeton']}' AND cosigne = 0")
+        for c in new_cosigners.values():
+            d1(f"UPDATE destinataire SET lien = '{c['enveloppe']['lien']}', enveloppe = '{c['enveloppe']['id']}' WHERE jeton = '{c['jeton']}' AND cosigne = 1")
+        # Group read-back: each signer on their new envelope, each reader on the signer's.
+        expected = {sig['jeton']: (e['id'], e['lien'])} | {c['jeton']: (c['enveloppe']['id'], c['enveloppe']['lien']) for c in new_cosigners.values()}
+        group = d1(f"SELECT jeton, cosigne, lien, enveloppe FROM destinataire WHERE (jeton = '{sig['jeton']}' OR page_signataire = '{sig['jeton']}') AND retire_le IS NULL")
+        discrepancies = [x['jeton'][:4] + '…' for x in group
+                  if (x['jeton'] in expected and (x['enveloppe'], x['lien']) != expected[x['jeton']])
+                  or (x['jeton'] not in expected and (x['cosigne'] or x['enveloppe'] != e['id']))]
+        if discrepancies or not set(expected) <= {x['jeton'] for x in group}:
+            stop(f"bascule relue en base : pages en écart {', '.join(discrepancies) or '(signataire absent)'}. La même commande la rejoue.")
+        r['bascule'] = True
+        j.record('reemission', r)
+    # 6. Old envelopes, the signer's then the co-signers': deleted without email.
+    old = e['ancienne']
+    if old and 'ancienne' not in r:
+        r['ancienne'] = delete_old(old)
+        j.record('reemission', r)
+    for c in new_cosigners.values():
+        if c.get('ancienne') and 'supprimee' not in c:
+            c['supprimee'] = delete_old(c['ancienne'])
+            j.record('reemission', r)
+    cosigners_text = ''.join(f" ; {m}, enveloppe {c['enveloppe']['id']}, {c.get('supprimee') or 'pas d’ancienne enveloppe'}" for m, c in sorted(new_cosigners.items()))
+    say(f"Réémis : {SITE}/document/D-{number}, enveloppe {e['id']} ; {r['ancienne'] if old else 'pas d’ancienne enveloppe'}{cosigners_text}.")
+    # etat.json: the envelopes in use, signer and co-signers, in place of those from the publication.
+    j.state['enveloppe'] = {'id': e['id'], 'lien': e['lien']}
+    j.state['echeance'] = r['echeance']
+    for m, c in new_cosigners.items():
+        j.state.setdefault('cosign', {})[m] = {'enveloppe': c['enveloppe'], 'echeance': c['echeance'], 'page': True}
+    j.state.pop('reemission', None)
+    j.state_file.write_text(json.dumps(j.state, ensure_ascii=False, indent=1))
+    return 0
+
+
+def cosign(a):
+    """Possible co-signer of a published quote (2026-11-27): an envelope in their name on the live PDF, expiry at the
+    quote's validity, then their page in the signer's group, with their link. A reader with the same address becomes a
+    signer, their page kept. The first signature counts for the document. No email is sent: the reminder is sent from the
+    tracking page."""
+    number = a.number
+    folder = QUOTES / number
+    if not (folder / 'publication.json').exists():
+        stop(f'devis {number} : jamais publié par cet outil')
+    p = json.loads((folder / 'publication.json').read_text())
+    if not re.fullmatch(r'[a-z]{2,16}', p['key']):
+        stop('publication.json : clé illisible')
+    email = a.email.strip().lower()
+    if not re.fullmatch(r'[^@\s\']+@[^@\s\']+', email):
+        stop(f'--email {a.email} : adresse illisible')
+    j = Log(number)
+    step = j.state.setdefault('cosign', {}).setdefault(email, {})
+    pages = d1(f"SELECT jeton, email, nom, page_signataire, cosigne, acces_verifie, pdf, enveloppe FROM destinataire WHERE offre = '{p['key']}' AND retire_le IS NULL")
+    sig = [x for x in pages if not x['page_signataire']]
+    if len(sig) != 1:
+        stop(f'devis {number} : {len(sig)} pages de signataire en base, une attendue')
+    sig = sig[0]
+    if sig['email'] == email:
+        stop(f'{email} signe déjà ce devis')
+    if d1(f"SELECT COUNT(*) AS n FROM signature WHERE jeton = '{sig['jeton']}'")[0]['n']:
+        stop(f'devis {number} : déjà signé ou refusé')
+    valid_until = live_offer(p).get('valide') or ''
+    if not re.fullmatch(r'\d{2}/\d{2}/\d{4}', valid_until):
+        stop(f"document {p['key']} : validité illisible au catalogue")
+    if dt.datetime.strptime(valid_until, '%d/%m/%Y').date() < dt.date.today():
+        stop(f'devis {number} : échu le {valid_until}')
+    folder_f = p.get('folder') or re.match(r'^/f/([A-Za-z0-9_-]+)/', sig['pdf'] or '/f/?/').group(1)
+    dir_f = DOCS / 'f' / folder_f
+    quote_pdf, annex_pdf = dir_f / f'Devis-{number}.pdf', dir_f / f'Annexe-{number}.pdf'
+    if not quote_pdf.exists() or not annex_pdf.exists():
+        stop(f'pièces du devis absentes de la copie de travail ({dir_f}) : scripts/documents pull')
+    name = a.signer + (' (essai)' if p.get('test') else '')
+    # 1. Envelope in their name, on the live files, and its expiry
+    if 'enveloppe' not in step:
+        output = subprocess.run(['python3', str(DOCUMENSO / ops('documenso', 'quote_tool')), f"Devis {number} — {p['title']}", str(quote_pdf), str(annex_pdf),
+                                 name, email, '--distribuer'], capture_output=True, text=True)
+        env_id = re.search(r'^enveloppe (envelope_[a-z0-9]+)$', output.stdout, re.M)
+        link = re.search(r'lien (https://\S+/sign/[A-Za-z0-9_-]{8,64})', output.stdout)
+        if output.returncode or not env_id or not link:
+            stop(f'enveloppe : {output.stderr.strip()[-300:] or "sortie illisible"}')
+        step['enveloppe'] = {'id': env_id.group(1), 'lien': link.group(1)}
+        j.record('cosign', j.state['cosign'])
+    e = step['enveloppe']
+    if 'echeance' not in step:
+        r = subprocess.run(['python3', str(DOCUMENSO / ops('documenso', 'expiry_tool')), e['id'], valid_until, '--poser'], capture_output=True, text=True)
+        if r.returncode or 'signataires mis à jour : 1' not in r.stdout:
+            stop(f'échéance de l’enveloppe : {(r.stdout + r.stderr).strip()[-300:]}')
+        step['echeance'] = valid_until
+        j.record('cosign', j.state['cosign'])
+    # 2. Their page: the reader with the same address becomes a signer, otherwise a new page in the group
+    if 'page' not in step:
+        reader = [x for x in pages if x['page_signataire'] == sig['jeton'] and x['email'] == email]
+        fields = dict(cosigne=1, lien=e['lien'], enveloppe=e['id'], fonction=a.role, service=a.service)
+        if reader:
+            assignments = ', '.join(f'{k} = {sql_text(v)}' for k, v in fields.items())
+            d1(f"UPDATE destinataire SET {assignments} WHERE jeton = '{reader[0]['jeton']}'")
+        else:
+            now = dt.datetime.now(dt.timezone.utc).isoformat(timespec='seconds').replace('+00:00', 'Z')
+            line = dict(jeton=token(), nom=f"{name} — {p['label']}", offre=p['key'], pdf=sig['pdf'], cree_le=now, email=email,
+                         page_signataire=sig['jeton'], acces_verifie=sig['acces_verifie'], **fields)
+            d1(f"INSERT INTO destinataire ({', '.join(line)}) VALUES ({', '.join(sql_text(v) for v in line.values())})")
+        read_back = d1(f"SELECT COUNT(*) AS n FROM destinataire WHERE offre = '{p['key']}' AND email = '{email}' AND cosigne = 1 AND enveloppe = '{e['id']}' AND retire_le IS NULL")[0]['n']
+        if read_back != 1:
+            stop(f'page du second signataire : {read_back} ligne(s) relue(s), une attendue')
+        step['page'] = True
+        j.record('cosign', j.state['cosign'])
+    # 3. publication.json: the co-signer leaves the readers
+    p['readers'] = [x for x in p.get('readers', []) if x[1].lower() != email]
+    p['cosigners'] = [x for x in p.get('cosigners', []) if x[1] != email] + [[a.signer, email, a.role, a.service]]
+    (folder / 'publication.json').write_text(json.dumps(p, ensure_ascii=False, indent=1))
+    say(f"Second signataire : {a.signer}, enveloppe {e['id']}, échéance au {valid_until}. Aucun e-mail parti. {SITE}/document/D-{number}")
+    return 0
+
+
+def main():
+    a = argparse.ArgumentParser(description='Publication d’un devis d’Indy au maroquin.')
+    s = a.add_subparsers(dest='command', required=True)
+    v = s.add_parser('show', help='le devis lu dans Indy et le module généré, comparé au devis écrit à la main')
+    v.add_argument('number')
+    v.add_argument('--title')
+    v.add_argument('--column', default='Prestation')
+    v.add_argument('--amount-header', default='Montant HT')
+    v.add_argument('--print', action='store_true', help='affiche le module généré')
+    pu = s.add_parser('publish', help='publie le devis au maroquin')
+    pu.add_argument('number')
+    pu.add_argument('--key', help='clé de l’offre, en minuscules : inventaire')
+    pu.add_argument('--prefix', help='préfixe des sections : in')
+    pu.add_argument('--label', help='libellé court, après le nom des lecteurs : inventaire des postes')
+    pu.add_argument('--title', help='titre de la page')
+    pu.add_argument('--kicker', help='groupe, devant le titre à l’écran : « Cybersécurité – … »')
+    pu.add_argument('--annex', help='PDF de l’annexe')
+    pu.add_argument('--annex-title', help='objet de l’annexe : liste des postes')
+    pu.add_argument('--signer', help='Prénom Nom du signataire')
+    pu.add_argument('--email', help='adresse du signataire')
+    pu.add_argument('--role', help='fonction du signataire, en toutes lettres')
+    pu.add_argument('--service', help='service du client, au suivi')
+    pu.add_argument('--reader', action='append', help='lecteur : « Prénom Nom <adresse> », plusieurs permis')
+    pu.add_argument('--summary', help='HTML du résumé')
+    pu.add_argument('--conditions', help='HTML des conditions')
+    pu.add_argument('--column', default='Prestation')
+    pu.add_argument('--amount-header', default='Montant HT')
+    pu.add_argument('--folder', help='dossier des pièces, f/<dossier>/ de R2 ; sans lui, celui du client dans clients.json')
+    pu.add_argument('--client-name', help='client absent de clients.json : son nom sur la page, « Société Exemple »')
+    pu.add_argument('--client-for', help='le même avec son article, après « Pour » : « la Société Exemple »')
+    pu.add_argument('--client-address', help='adresse du client, une ligne')
+    pu.add_argument('--client-logo', help='logo du client, /logos/<fichier>.png ; sans lui, /logos/<nom sans accents, en tirets>.png')
+    pu.add_argument('--test', action='store_true', help='page « (essai) » : le nom du signataire et des lecteurs le porte')
+    pu.add_argument('--stop-before', choices=['deploy', 'envelope', 'pages'], help='s’arrête avant cette étape ; la même commande reprend')
+    re_ = s.add_parser('reissue', help='réémet un devis publié par cet outil, après « Modifier le devis » dans Indy')
+    re_.add_argument('number')
+    re_.add_argument('--annex', help='nouvelle annexe en PDF, si elle change')
+    re_.add_argument('--same-version', action='store_true', help='correction avant tout envoi au client : la version ne change pas')
+    re_.add_argument('--version-date', help='JJ/MM/AAAA, date de la version quand Indy garde la date d’émission d’origine pour garder le numéro')
+    co = s.add_parser('cosign', help='second signataire possible : son enveloppe et sa page, la première signature vaut')
+    co.add_argument('number')
+    co.add_argument('--signer', required=True, help='Prénom Nom')
+    co.add_argument('--email', required=True)
+    co.add_argument('--role', help='fonction, en toutes lettres')
+    co.add_argument('--service', help='service du client, au suivi')
+    args = a.parse_args()
+    if not re.fullmatch(r'\d{6}-\d{1,3}', args.number):
+        stop('numéro de devis attendu, par exemple 209901-1')
+    sys.exit({'show': show, 'publish': publish, 'reissue': reissue, 'cosign': cosign}[args.command](args))
+
+
+if __name__ == '__main__':
+    main()

@@ -1,0 +1,432 @@
+/* "Document" layout: a sheet on a bluish background, table of contents on the left.
+   The issuer's brand guidelines (request of 2026-09-28), two-tone logo, headings and
+   figures in Montserrat, flat blue areas with sharp corners. Since 2026-09-30, less styling at the top, more on
+   the sides: light toolbar, white sheet header, binding spine in a gradient, brand at the top of the table of contents,
+   glyph as a watermark in the right margin.
+   Body text in ordinary fonts, Georgia for the sheet and Arial for the interface.
+   Arimo and Gelasio, free and metric-compatible, take over where Arial and Georgia are missing (Android, Linux). */
+@font-face { font-family: "Arimo"; font-weight: 400; font-display: swap; src: url("/fonts/arimo-latin-400-normal.woff2") format("woff2"); }
+@font-face { font-family: "Arimo"; font-weight: 700; font-display: swap; src: url("/fonts/arimo-latin-700-normal.woff2") format("woff2"); }
+@font-face { font-family: "Gelasio"; font-weight: 400; font-display: swap; src: url("/fonts/gelasio-latin-400-normal.woff2") format("woff2"); }
+@font-face { font-family: "Gelasio"; font-weight: 400; font-style: italic; font-display: swap; src: url("/fonts/gelasio-latin-400-italic.woff2") format("woff2"); }
+@font-face { font-family: "Gelasio"; font-weight: 700; font-display: swap; src: url("/fonts/gelasio-latin-700-normal.woff2") format("woff2"); }
+@font-face { font-family: "Montserrat"; font-weight: 600; font-display: swap; src: url("/fonts/montserrat-latin-600-normal.woff2") format("woff2"); }
+@font-face { font-family: "Montserrat"; font-weight: 700; font-display: swap; src: url("/fonts/montserrat-latin-700-normal.woff2") format("woff2"); }
+
+:root {
+  /* The brand's blues: navy, main, bright, light, veil */
+  --marine: #0c1a45; --marine-2: #13296b; --bleu: #1b3a8f; --vif: #3d63d6; --vif-sombre: #6b8ff0; --vif-clair: #a9bdf2;
+  --clair: #cdd7f1; --voile: #eef2fb;
+  --ok: #1e7d45; /* check mark of a reached state, tracking page: the brand's only green, distinct from the link blue */
+  --degrade: linear-gradient(118deg, #0c1a45 0%, #13296b 40%, #1b3a8f 72%, #2d56c2 100%);
+  --degrade-dos: linear-gradient(180deg, #0c1a45 0%, #13296b 40%, #1b3a8f 72%, #2d56c2 100%);
+  --ink: #16181b; --soft: #5a6272; --rule: #d9dfeb; --accent: var(--bleu); --fond: #e6eaf2; --wash: var(--voile);
+  --sans: Arial, Arimo, Helvetica, "Liberation Sans", sans-serif;
+  --serif: Georgia, Gelasio, "Times New Roman", serif;
+  --titre: Montserrat, Arial, Arimo, sans-serif;
+}
+*, *::before, *::after { box-sizing: border-box; }
+html { scroll-behavior: smooth; scroll-padding-top: 4.5rem; }
+body { margin: 0; background: var(--fond); color: var(--ink); font-family: var(--sans); font-size: 15px; line-height: 1.5; }
+a { color: var(--accent); }
+p { margin: 0 0 .9rem; }
+button { font: inherit; cursor: pointer; }
+table { width: 100%; border-collapse: collapse; }
+.num { text-align: right; white-space: nowrap; }
+
+/* The issuer's glyph: in the text color, its "losange" class in bright blue */
+svg.glyphe .losange { fill: var(--vif); }
+
+/* Toolbar, light: the brand is on the sides (decision of 2026-09-30). */
+.outils { position: sticky; top: 0; z-index: 10; background: #fff; color: var(--ink); border-bottom: 1px solid var(--rule); }
+.outils .in { display: flex; align-items: center; gap: 1rem; padding: .55rem 1.1rem; }
+.outils .marque { display: flex; align-items: center; gap: .5rem; color: var(--marine); text-decoration: none; }
+.outils .marque svg.glyphe { width: 1.45rem; height: 1.45rem; color: var(--marine); flex: none; }
+.outils .marque .mot { font-family: var(--titre); font-weight: 700; font-size: 15px; letter-spacing: .05em; }
+/* Page with a table of contents: the rail carries the full brand, the bar keeps only the glyph (review of 2026-10-19) */
+@media (min-width: 901px) { .outils.avec-rail .marque .mot { display: none; } }
+.outils .sep { width: 1px; height: 1.3rem; background: var(--rule); }
+.outils .nom { font-size: 14px; color: var(--soft); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* Breadcrumb: the tracking page or "Vos documents" (Your documents), then the page. On a phone, only the parent link
+   remains, as a back link. */
+.outils .fil { min-width: 0; font-size: 14px; }
+.outils .fil ol { display: flex; align-items: center; gap: .45rem; list-style: none; margin: 0; padding: 0; min-width: 0; }
+.outils .fil li { white-space: nowrap; color: var(--soft); }
+.outils .fil li + li::before { content: "›"; margin-right: .45rem; color: #9aa3b5; }
+.outils .fil li[aria-current] { overflow: hidden; text-overflow: ellipsis; min-width: 0; color: var(--ink); }
+.outils .fil a { color: var(--soft); text-decoration: none; }
+.outils .fil a:hover, .outils .fil a:focus-visible { color: var(--marine); text-decoration: underline; text-underline-offset: 3px; }
+.outils .etat { flex: none; font-size: 13px; color: var(--bleu); white-space: nowrap; }
+.outils .etat::before { content: ""; display: inline-block; width: 7px; height: 7px; margin-right: .45rem; background: var(--vif); transform: rotate(45deg); vertical-align: .08em; }
+.outils .ct { display: none; }
+.outils .esp { flex: 1; }
+.outils .btn { color: var(--marine); text-decoration: none; font-size: 14px; border: 1px solid #c3cbe0; padding: .42rem .95rem; white-space: nowrap; }
+.outils .btn:hover { border-color: var(--marine); }
+.outils .btn.signer { color: #fff; background: var(--bleu); border-color: var(--bleu); font-weight: 700; }
+.outils .btn.signer:hover { background: var(--marine-2); border-color: var(--marine-2); }
+.outils .btn[hidden] { display: none; }
+/* Signed-in person, on the right of the bar (client area, tracking page) */
+.outils .identite { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13.5px; color: var(--ink); }
+.outils .identite .adr { color: var(--soft); }
+/* Client area: signer and readers under each document; tracking page: document settings */
+table.espace .roles { display: block; margin-top: .25rem; font-size: 12.5px; color: var(--soft); white-space: normal; }
+form.reglage { margin: .35rem 0; font-family: var(--sans); font-size: 14px; }
+
+/* Frame: table of contents + sheet */
+.cadre { display: grid; grid-template-columns: 200px minmax(0, 840px); justify-content: center; gap: 2rem; padding: 2rem 1.2rem 3rem; }
+.cadre.seul { grid-template-columns: minmax(0, 840px); }
+.rail { position: sticky; top: 4.5rem; align-self: start; font-size: 14px; }
+.rail > p { font-family: var(--titre); font-weight: 700; color: var(--marine); margin: 0 0 .5rem; padding: 0 .6rem; }
+.rail ol { list-style: none; margin: 0; padding: 0; }
+.rail a { display: block; padding: .38rem .6rem; color: #2b3140; text-decoration: none; }
+.rail a:hover { background: rgba(255, 255, 255, .6); }
+.rail a.actif { background: #fff; color: var(--marine); font-weight: 700; }
+.rail-marque { display: flex; align-items: center; gap: .6rem; padding: 0 .6rem 1.1rem; margin-bottom: 1.1rem; border-bottom: 1px solid #cfd6e6; }
+.rail-marque svg.glyphe { width: 38px; height: 38px; color: var(--marine); flex: none; }
+.rail-marque .mot { display: block; font-family: var(--titre); font-weight: 700; font-size: 20px; line-height: 1; letter-spacing: .06em; color: var(--marine); }
+main { min-width: 0; }
+
+/* The sheet, bound: navy gradient spine on the left edge */
+.feuille { position: relative; background: #fff; padding: 64px 80px 56px 96px; box-shadow: 0 1px 3px rgba(12, 26, 69, .16); font-family: var(--serif); font-size: 16px; line-height: 1.6; }
+.feuille::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 14px; background: var(--degrade-dos); }
+
+/* Quote header: white, the brand is in the table of contents (and comes back here on a narrow screen) */
+.bandeau { position: relative; padding: 0 0 1.5rem; color: var(--ink); font-family: var(--sans); border-bottom: 1px solid var(--clair); }
+.bandeau-haut { position: relative; display: flex; justify-content: space-between; align-items: flex-start; gap: 1.5rem; }
+.bandeau .ref { margin: 0; font-size: 13.5px; line-height: 1.55; color: var(--soft); white-space: nowrap; }
+.bandeau .ref strong { font-family: var(--titre); font-weight: 600; font-size: 14px; color: var(--marine); }
+.bandeau .pour { position: relative; margin: .9rem 0 .3rem; font-size: 14px; color: var(--bleu); }
+.bandeau h1 { position: relative; margin: 0; max-width: 36rem; font-family: var(--titre); font-weight: 700; font-size: 34px; line-height: 1.15; letter-spacing: -.01em; color: var(--marine); }
+.bandeau .chapeau { position: relative; margin: .55rem 0 0; font-family: var(--serif); font-style: italic; font-size: 18px; color: var(--soft); }
+
+/* Glyph as a watermark in the left margin, under the table of contents: on the right, only 104 px of it remained
+   visible at 1280 px */
+.filigrane-marge { display: none; }
+@media (min-width: 901px) {
+  .filigrane-marge { display: block; position: fixed; left: -60px; bottom: -80px; width: 380px; height: 380px; color: var(--marine); opacity: .06; pointer-events: none; z-index: 0; }
+  .filigrane-marge svg { width: 100%; height: 100%; }
+  .filigrane-marge svg .losange { fill: var(--marine); }
+  .cadre { position: relative; z-index: 1; }
+}
+
+/* Amount and validity: one line of text, as on a paper quote (2026-09-30) */
+.bandeau .montant { position: relative; margin: 1rem 0 0; font-size: 15px; color: var(--ink); }
+.bandeau .montant strong { color: var(--marine); white-space: nowrap; }
+
+/* Issuer and recipient */
+.entete { display: grid; grid-template-columns: 1fr 1fr; gap: 2rem; font-family: var(--sans); font-size: 13px; line-height: 1.5; color: #3a4152; padding-bottom: 1.3rem; border-bottom: 1px solid var(--clair); }
+.entete .qui { display: block; font-size: 12px; color: var(--soft); margin-bottom: .1rem; }
+.entete strong { display: block; color: var(--marine); font-size: 14px; }
+
+/* Reference line of pages without the header band (measurements, tracking page) */
+.refs { display: flex; justify-content: space-between; align-items: flex-end; gap: 2rem; margin: 0 0 1.2rem; font-family: var(--sans); }
+.refs h1 { font-family: var(--titre); font-weight: 700; font-size: 26px; line-height: 1.2; margin: .2rem 0 0; color: var(--marine); }
+.refs .chapeau { font-family: var(--serif); font-style: italic; color: var(--soft); font-size: 17px; margin: .3rem 0 0; }
+.refs .k { font-size: 14px; color: var(--soft); }
+
+.feuille h2 { font-family: var(--titre); font-size: 19px; font-weight: 700; color: var(--marine); margin: 2.4rem 0 .9rem; padding-bottom: .4rem; border-bottom: 2px solid var(--vif); }
+.bloc { scroll-margin-top: 4.5rem; }
+/* Diamond bullets, the glyph's motif */
+.feuille ul { list-style: none; padding-left: 1.35rem; }
+.feuille ul > li { position: relative; margin: .3rem 0; }
+.feuille ul > li::before { content: ""; position: absolute; left: -1.05rem; top: .62em; width: 6px; height: 6px; background: var(--vif); transform: rotate(45deg); }
+.feuille ul.frise > li::before { content: none; }
+
+/* Sheet tables: navy header, alternating rows */
+.feuille table { font-family: var(--sans); font-size: 14px; margin: .3rem 0 1rem; }
+.feuille th { background: var(--marine); color: #fff; text-align: left; font-weight: 700; padding: .55rem .6rem; }
+.feuille td { padding: .6rem; border-bottom: 1px solid var(--rule); vertical-align: top; }
+.feuille tbody tr:nth-child(even) > td { background: #f7f9fd; }
+.feuille td p { margin: .25rem 0 0; color: var(--soft); }
+.feuille td ul { color: var(--soft); margin: .25rem 0 0; }
+.feuille tfoot td { border: 0; padding: .25rem .6rem; background: none; }
+.feuille tfoot td:first-child { text-align: right; color: var(--soft); }
+/* The emphasis goes to the HT total (excluding tax), the TTC (including tax) stays an ordinary row (2026-12-11) */
+.feuille tfoot tr:first-child td { font-weight: 700; font-size: 15px; background: var(--voile); border-top: 2px solid var(--vif); color: var(--marine); }
+
+/* Schedule */
+.frise { list-style: none; padding: 0; font-family: var(--sans); font-size: 14px; margin: .3rem 0 1rem; }
+.frise li { display: grid; grid-template-columns: 90px 1fr; padding: .5rem 0; border-bottom: 1px solid var(--rule); margin: 0; }
+.frise .quand { font-weight: 700; color: var(--marine); }
+.frise .quoi { margin: 0; }
+.frise .dep { margin: 0; color: var(--soft); font-size: 13px; }
+
+/* Attachments: one row per PDF, thumbnail of the first page */
+.versions { list-style: none; padding: 0; margin: .8rem 0 0; font-family: var(--sans); }
+.pieces { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; margin-top: .8rem; font-family: var(--sans); }
+.piece { display: flex; gap: .9rem; align-items: flex-start; border: 1px solid var(--clair); background: #fff; padding: .8rem .9rem; color: var(--ink); text-decoration: none; }
+.piece:hover { border-color: var(--bleu); }
+.piece img { width: 62px; height: 88px; object-fit: cover; object-position: top; border: 1px solid var(--rule); flex: none; background: #fff; }
+.piece strong { display: block; font-size: 14px; line-height: 1.35; color: var(--marine); }
+.piece .meta { display: block; font-size: 13px; color: var(--soft); margin-top: .25rem; }
+.piece .ouvrir { display: inline-block; margin-top: .45rem; font-size: 14px; font-weight: 700; color: var(--bleu); text-decoration: underline; }
+
+/* "Bon pour accord" (Approved and agreed) */
+.accord { display: grid; grid-template-columns: 1fr 1fr; gap: 1.6rem; font-family: var(--sans); margin-top: .8rem; }
+.cadre-sig { border: 1px solid var(--clair); padding: .9rem 1.1rem; min-height: 150px; }
+.cadre-sig strong { font-family: var(--titre); font-weight: 700; font-size: 14px; color: var(--marine); }
+.cadre-sig p { margin: .1rem 0 0; font-size: 13px; color: var(--soft); }
+.cadre-sig img { height: 62px; margin-top: .5rem; }
+.zone { margin-top: .9rem; background: var(--bleu); color: #fff; height: 64px; display: flex; align-items: center; justify-content: center; gap: .75rem;
+  font-family: var(--titre); font-weight: 700; font-size: 16px; letter-spacing: .02em; text-decoration: none; }
+.zone::before { content: ""; width: 9px; height: 9px; background: var(--vif-sombre); transform: rotate(45deg); }
+.zone:hover { background: var(--marine-2); }
+.zone[hidden] { display: none; }
+.cadre-sig .signe { margin-top: .9rem; font-family: var(--sans); font-weight: 700; font-size: 15px; color: var(--marine); display: flex; align-items: center; gap: .6rem; }
+.cadre-sig .signe::before { content: ""; width: 9px; height: 9px; background: var(--vif); transform: rotate(45deg); flex: none; }
+.cadre-sig .signe[hidden] { display: none; }
+/* Refusal: same line as the signature, hollow diamond. The refusal link stays discreet under "Signer ici" (Sign here). */
+.cadre-sig .refuse { margin-top: .9rem; font-family: var(--sans); font-weight: 700; font-size: 15px; color: var(--marine); display: flex; align-items: center; gap: .6rem; }
+.cadre-sig .refuse::before { content: ""; width: 7px; height: 7px; border: 1.5px solid var(--soft); transform: rotate(45deg); flex: none; }
+.cadre-sig .refuse[hidden], .cadre-sig .refuser[hidden] { display: none; }
+.cadre-sig .refuser { margin-top: .55rem; text-align: center; }
+.cadre-sig .refuser a { color: var(--soft); text-decoration: underline; text-decoration-color: #a4acbd; text-underline-offset: 2px; }
+.cadre-sig .refuser a:hover { color: var(--marine); text-decoration-color: currentColor; }
+.attente { color: var(--soft); font-style: italic; }
+.feuille .source { font-family: var(--sans); font-size: 13px; color: var(--soft); background: var(--voile); border-left: 3px solid var(--vif); padding: .55rem .8rem; }
+.petit { font-family: var(--sans); font-size: 13px; color: var(--soft); line-height: 1.5; margin-top: .9rem; }
+.mentions { margin: 2.2rem 0 0; padding-top: .9rem; border-top: 1px solid var(--rule); font-family: var(--sans); font-size: 12px; color: var(--soft); line-height: 1.5; }
+
+/* Help: link under the "Bon pour accord" block, certificate table */
+.petit.aide { margin-top: .4rem; }
+.petit.aide a { color: inherit; } /* discreet, like the text before it (2026-10-01) */
+table.certificat td:first-child { width: 11rem; color: var(--soft); }
+table.certificat td.empreinte { font-size: 13px; word-break: break-all; }
+
+/* Sign-in: email code, or Google */
+.connexion { margin: 1.6rem 0 1.2rem; }
+.formulaire label { display: block; font-family: var(--sans); font-weight: 700; font-size: 14px; color: var(--marine); margin-bottom: .45rem; }
+.formulaire .ligne { display: flex; flex-wrap: wrap; gap: .6rem; }
+.formulaire input { flex: 1 1 16rem; min-width: 0; font: inherit; font-size: 16px; padding: .7rem .8rem; border: 1px solid #b9c2d6; border-radius: 0; background: #fff; color: var(--ink); }
+.formulaire input:focus { outline: 2px solid var(--vif); outline-offset: 0; border-color: var(--vif); }
+.formulaire input#code { flex: 0 1 11rem; font-family: var(--titre); font-weight: 700; font-size: 20px; letter-spacing: .18em; text-align: center; }
+.bouton { background: var(--bleu); color: #fff; border: 0; font-family: var(--titre); font-weight: 700; font-size: 16px; padding: .7rem 1.3rem; }
+.bouton:hover { background: var(--marine-2); }
+.bouton:focus-visible { outline: 2px solid var(--vif); outline-offset: 2px; }
+.ou { display: flex; align-items: center; gap: .8rem; margin: 1.4rem 0 0; font-family: var(--sans); font-size: 13px; color: var(--soft); }
+.connecte { margin: .35rem 0 0; font-family: var(--sans); font-size: 14px; color: var(--soft); }
+.entete-court { display: none; }
+.ou::before, .ou::after { content: ""; flex: 1; height: 1px; background: var(--rule); }
+.ou + .connexion { margin-top: 1rem; }
+form.autre { font-family: var(--sans); font-size: 13px; color: var(--soft); margin: -.2rem 0 1rem; }
+.comptes { display: flex; flex-wrap: wrap; gap: .6rem; }
+.bouton-compte { display: inline-flex; align-items: center; gap: .8rem; background: var(--bleu); color: #fff; text-decoration: none;
+  font-family: var(--titre); font-weight: 700; font-size: 16px; padding: .5rem 1.3rem .5rem .5rem; }
+.bouton-compte:hover { background: var(--marine-2); }
+.bouton-compte svg { width: 38px; height: 38px; background: #fff; padding: 8px; flex: none; }
+.bouton-compte svg.ms { padding: 9px; }
+.refus { font-family: var(--sans); font-weight: 700; color: #b54747; }
+.apercu-courriel { display: block; width: 100%; height: 34rem; border: 1px solid #d9dfeb; background: #e6eaf2; margin: 1rem 0; }
+.formulaire.prevenir { margin: .6rem 0; }
+.formulaire.ajouter-lecteur { margin: 1rem 0 .4rem; }
+.formulaire.ajouter-lecteur label { margin-top: .7rem; }
+
+/* Below the sheet */
+.bas { font-size: 12.5px; color: var(--soft); padding: 1.2rem .2rem 0; line-height: 1.5; } /* 4.9:1 on the background, above 4.5 */
+.bas .etat-mesure { margin: .3rem 0 0; }
+.bas .etat-mesure a, .bas .etat-mesure button.lien { color: inherit; text-decoration: underline; text-decoration-color: #a4acbd; text-underline-offset: 2px; }
+.bas .etat-mesure a:hover, .bas .etat-mesure button.lien:hover { color: var(--marine); text-decoration-color: currentColor; }
+button.lien { background: none; border: 0; padding: 0; font: inherit; color: var(--accent); text-decoration: underline; }
+
+/* Reading measurements */
+.resume-mesures { margin: 1.1rem 0 .6rem; font-family: var(--sans); font-size: 15px; }
+.resume-mesures div { display: flex; flex-wrap: wrap; gap: 0 .8rem; padding: .4rem 0; border-bottom: 1px solid var(--rule); }
+.resume-mesures div:first-child { border-top: 1px solid var(--rule); }
+.resume-mesures dt { flex: 0 0 11rem; color: var(--soft); }
+.resume-mesures dd { margin: 0; font-weight: 700; color: var(--marine); }
+.barres td { padding: .45rem .6rem; }
+.barres td.jauge { width: 45%; }
+.barres td.jauge span { display: block; height: .5rem; width: var(--l); background: var(--degrade); margin-top: .4rem; }
+.barres tr.nulle td { color: var(--soft); }
+.retour { display: flex; flex-wrap: wrap; gap: 1rem; margin-top: 1.8rem; font-family: var(--sans); }
+.btn-clair { border: 1px solid var(--marine); color: var(--marine); text-decoration: none; padding: .55rem .95rem; font-weight: 700; }
+.btn-clair:hover { background: var(--voile); }
+button.danger { border: 1px solid #b54747; color: #b54747; background: #fff; padding: .55rem .95rem; font-weight: 700; }
+.vide { font-family: var(--sans); color: var(--soft); }
+.liste { list-style: none; padding: 0; font-family: var(--sans); }
+.liste li { padding: .55rem 0; border-bottom: 1px solid var(--rule); }
+
+/* Consent. Accept: the main action, on the right. Refuse: same size, same place, one click. */
+dialog { border: 0; border-radius: 0; padding: 1.9rem 1.9rem 1.6rem; max-width: 34rem; width: calc(100% - 2rem); color: var(--ink); box-shadow: 0 20px 60px rgba(12, 26, 69, .35); font-family: var(--sans); }
+dialog::backdrop { background: rgba(12, 26, 69, .55); }
+/* Measurement banner (2026-10-20): at the bottom of the screen, non-modal, aligned with the sheet. The page can be read
+   underneath; consent and refusal keep the same size, side by side. */
+dialog#consentement.bandeau-mesure { position: fixed; inset: auto 0 0 0; z-index: 20; margin: 0 auto; width: min(100%, 56rem); max-width: none;
+  padding: 1.1rem 1.5rem 1rem; border: 1px solid var(--clair); border-bottom: 0; box-shadow: 0 -8px 30px rgba(12, 26, 69, .18); }
+dialog#consentement.bandeau-mesure h2 { font-size: 17px; margin: 0 0 .5rem; }
+dialog#consentement.bandeau-mesure p { font-size: 14px; line-height: 1.45; margin: 0 0 .45rem; }
+dialog#consentement.bandeau-mesure .choix { margin-top: .8rem; }
+dialog h2 { font-family: var(--titre); font-weight: 700; font-size: 19px; color: var(--marine); margin: 0 0 .9rem; }
+dialog h2:focus { outline: none; }
+dialog p { font-size: 15px; }
+.choix { display: grid; grid-template-columns: 1fr 1fr; gap: .8rem; margin-top: 1.2rem; }
+.choix button { border: 1px solid var(--marine); background: #fff; color: var(--marine); padding: .72rem .6rem; font-weight: 700; }
+.choix button:hover { background: var(--voile); }
+.choix button[data-choix="accord"] { background: var(--bleu); border-color: var(--bleu); color: #fff; }
+.choix button[data-choix="accord"]:hover { background: var(--marine-2); border-color: var(--marine-2); }
+.choix button.principal { background: var(--bleu); border-color: var(--bleu); color: #fff; }
+.choix button.principal:hover { background: var(--marine-2); border-color: var(--marine-2); }
+.choix button:disabled { opacity: .6; }
+dialog#inviter .formulaire label { margin-top: .9rem; }
+dialog#inviter .erreur { margin: .8rem 0 0; color: #a3261c; font-size: 14px; }
+/* Tracking page: readers under their signer, without indentation: all columns stay aligned; a withdrawn reader, grayed out */
+table.suivi tr.retire td { color: var(--soft); }
+ul.lecteurs { padding-left: 1.2rem; font-family: var(--sans); font-size: 14px; }
+.choix button:focus-visible { outline: 2px solid var(--vif); outline-offset: 2px; }
+
+/* Embedded signing panel */
+dialog.signature { width: min(1240px, calc(100% - 2rem)); height: calc(100% - 2rem); max-width: none; max-height: none; padding: 0; overflow: hidden; }
+dialog.signature[open] { display: flex; flex-direction: column; }
+.sig-tete { display: flex; justify-content: space-between; align-items: center; gap: 1rem; padding: .6rem 1rem; font-size: 15px; background: linear-gradient(90deg, var(--marine) 0%, var(--marine-2) 100%); color: #fff; }
+.sig-tete strong { font-family: var(--titre); font-weight: 600; }
+.sig-tete .fermer { border: 1px solid rgba(255, 255, 255, .45); background: transparent; color: #fff; padding: .35rem .85rem; font-weight: 700; }
+.sig-tete .fermer:hover { border-color: #fff; }
+dialog.signature iframe { flex: 1; width: 100%; border: 0; background: #fff; }
+
+@media (max-width: 900px) {
+  .cadre { grid-template-columns: minmax(0, 1fr); padding: 0 0 2rem; }
+  .bas { padding-left: 1rem; padding-right: 1rem; }
+  .outils { box-shadow: 0 1px 0 var(--rule), 0 4px 12px rgba(12, 26, 69, .08); }
+  /* The table of contents becomes a tab strip, stuck under the bar (height set by ecrin.js) */
+  .rail { position: sticky; top: var(--haut-outils, 54px); z-index: 9; background: #fff; border-bottom: 1px solid var(--rule);
+    overflow-x: auto; scrollbar-width: none; padding: 0 .4rem; }
+  .rail::-webkit-scrollbar { display: none; }
+  .rail .rail-marque, .rail > p { display: none; }
+  .rail ol { display: flex; gap: .15rem; white-space: nowrap; }
+  .rail li { flex: none; }
+  .rail a { padding: .55rem .65rem .45rem; font-size: 13.5px; border-bottom: 2px solid transparent; }
+  .rail a:hover { background: none; }
+  .rail a.actif { background: none; border-bottom-color: var(--bleu); }
+}
+@media (max-width: 640px) {
+  .feuille { padding: 26px 18px 30px 26px; font-size: 15.5px; }
+  .feuille::before { width: 8px; }
+  .bandeau { padding-bottom: 1.2rem; }
+  .bandeau-haut { flex-direction: column; gap: .9rem; }
+  .bandeau h1 { font-size: 25px; }
+  .bandeau .chapeau { font-size: 16.5px; }
+  .bandeau .montant { font-size: 14.5px; }
+  .entete { display: none; }
+  .entete-court { display: block; margin: 0 0 .4rem; padding-bottom: .9rem; border-bottom: 1px solid var(--clair); font-family: var(--sans); font-size: 13px; line-height: 1.5; color: #3a4152; }
+  .refs { flex-direction: column; align-items: flex-start; }
+  .refs h1 { font-size: 23px; }
+  .outils .in { gap: .7rem; padding: .5rem .8rem; }
+  .outils .nom, .outils .sep, .outils .marque .mot { display: none; }
+  .outils .etat { font-size: 12px; }
+  .outils .btn { padding: .38rem .7rem; }
+  .outils .lg { display: none; }
+  .outils .identite .adr { display: none; }
+  /* The bar keeps the full title: neither identity nor sign-out, which move to the footer of the client area and the
+     tracking page */
+  .outils .identite, .outils .identite + .btn { display: none; }
+  .outils .ct { display: inline; }
+  .outils .fil li { display: none; }
+  /* Only visible link: it gives way to the status and the buttons, without overlapping them */
+  .outils .fil li:nth-last-child(2), .outils .fil li:only-child { display: block; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  .outils .fil li:nth-last-child(2)::before { content: "‹"; margin-right: .35rem; }
+  .accord, .pieces { grid-template-columns: 1fr; gap: 1rem; }
+  .resume-mesures dt { flex-basis: 9.5rem; }
+  .choix { grid-template-columns: 1fr; }
+  dialog#consentement.bandeau-mesure { padding: .8rem 1rem .7rem; }
+  dialog#consentement.bandeau-mesure h2 { font-size: 15.5px; margin-bottom: .3rem; }
+  dialog#consentement.bandeau-mesure p { font-size: 12.5px; line-height: 1.4; margin-bottom: .3rem; }
+  dialog#consentement.bandeau-mesure .choix { grid-template-columns: 1fr 1fr; gap: .5rem; margin-top: .55rem; }
+  dialog#consentement.bandeau-mesure .choix button { padding: .6rem .4rem; font-size: 14px; }
+  dialog#consentement.bandeau-mesure .choix button[data-choix="accord"] { order: 0; }
+  dialog.signature { width: 100%; height: 100%; }
+  .choix button[data-choix="accord"], .choix button.principal { order: -1; }
+  .frise li { grid-template-columns: 74px 1fr; }
+  .feuille table.lignes, .feuille table.lignes tbody, .feuille table.lignes tr, .feuille table.lignes td { display: block; }
+  .feuille table.lignes thead { display: none; }
+  .feuille table.lignes td.num { text-align: left; padding-top: 0; font-weight: 700; }
+  /* Totals across the full width, label on the left, amount on the right; each row's flat fee keeps its label */
+  .feuille table.lignes tfoot { display: block; }
+  .feuille table.lignes tfoot tr { display: flex; justify-content: space-between; align-items: baseline; gap: 1rem; }
+  .feuille table.lignes tfoot td { display: block; text-align: left; }
+  .feuille table.lignes tfoot td.num { text-align: right; }
+  .feuille table.lignes tbody td.num::before { content: "Montant HT "; font-weight: 400; color: var(--soft); }
+  .feuille table.lignes tfoot tr:first-child { background: var(--voile); border-top: 2px solid var(--vif); }
+  .feuille table.lignes tfoot tr:first-child td { background: none; border-top: 0; }
+  /* Touch targets of at least 24 px (WCAG 2.2, 2.5.8) */
+  .cadre-sig .refuser a, .bas a, .bas button.lien, .piece .ouvrir, form.autre button.lien, form.autre a, .petit a { display: inline-block; padding: 3px 0; min-height: 24px; }
+  .feuille table.lignes tbody tr:nth-child(even) > td { background: none; }
+}
+
+/* The issuer's tracking page: the table takes the width, and scrolls on its own on a phone. */
+.cadre.seul:has(.feuille.large) { grid-template-columns: minmax(0, 1100px); }
+.feuille.large { padding: 48px 56px 40px 72px; }
+.defile { overflow-x: auto; }
+table.suivi td, table.suivi th { white-space: nowrap; }
+table.suivi td:first-child { white-space: normal; min-width: 12rem; }
+table.suivi td.texte { white-space: normal; }
+/* The table fits in the sheet, without a scrollbar: headings on two lines if needed */
+table.suivi th { white-space: normal; }
+table.suivi .sous { font-size: 12.5px; color: var(--soft); } /* under the name: quote number, person and role */
+/* Refusal reason under "refusé" (declined): on a few narrow lines, the column keeps its width */
+table.suivi .motif { display: block; max-width: 13rem; margin: .15rem auto 0; white-space: normal; line-height: 1.35; }
+/* Client logo before the document name, in the same square for all */
+table.suivi .doc { display: flex; gap: .7rem; align-items: flex-start; }
+table.suivi .logo-client { flex: none; width: 24px; height: 24px; border: 1px solid var(--rule); border-radius: 4px; background: #fff;
+  margin-top: calc((1lh - 24px) / 2); } /* centered on the first line, like the other cells */
+table.suivi th.etat, table.suivi td.etat { text-align: center; }
+/* Bands per document, no longer per row: the pages of the same document share their background (class set by views.js and filtre.js).
+   The issuer's tracking page only: the client area, table.suivi.espace, keeps its zebra striping per row. */
+.feuille table.suivi:not(.espace) tbody tr:nth-child(even) > td { background: none; }
+.feuille table.suivi:not(.espace) tbody tr.bande > td { background: #f7f9fd; }
+/* Row excluded by a filter: on a phone, rows switch to blocks, which would override [hidden] */
+table.suivi tbody tr[hidden] { display: none; }
+/* Tracking page filters (public/filtre.js): the field and the count, then the client and state chips, with sharp corners */
+.filtres { display: grid; gap: .55rem; margin: 0 0 1.1rem; font-family: var(--sans); }
+.filtres[hidden], .vide-filtre[hidden] { display: none; }
+.filtres .recherche { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem .9rem; } /* the count moves below on a phone */
+.filtres input[type="search"] { flex: 1 1 20rem; min-width: 0; font: inherit; font-size: 16px; padding: .55rem .75rem; border: 1px solid #b9c2d6; border-radius: 0;
+  background: #fff; color: var(--ink); }
+.filtres input[type="search"]:focus { outline: 2px solid var(--vif); outline-offset: 0; border-color: var(--vif); }
+.filtres .compte { font-size: 13px; color: var(--soft); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.filtres .puces { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem; }
+.filtres .puce { display: inline-flex; align-items: center; gap: .45rem; min-height: 32px; padding: .2rem .65rem; border: 1px solid var(--rule); border-radius: 0;
+  background: #fff; color: var(--ink); font-size: 13.5px; line-height: 1.2; }
+.filtres .puce:has(img) { padding-left: .35rem; }
+.filtres .puce img { flex: none; width: 20px; height: 20px; border: 1px solid var(--rule); border-radius: 3px; background: #fff; }
+.filtres .puce .n { color: var(--soft); font-variant-numeric: tabular-nums; }
+.filtres .puce:hover { border-color: var(--vif-clair); background: var(--voile); }
+.filtres .puce[aria-pressed="true"] { border-color: var(--bleu); background: var(--bleu); color: #fff; font-weight: 700; }
+.filtres .puce[aria-pressed="true"] .n { color: var(--vif-clair); }
+.filtres .puce:focus-visible { outline: 2px solid var(--vif); outline-offset: 1px; }
+.filtres .bascule { display: inline-flex; align-items: center; gap: .35rem; margin-left: .35rem; font-size: 13.5px; color: var(--soft); cursor: pointer; }
+.filtres .bascule input { margin: 0; accent-color: var(--bleu); }
+/* Check marks: the measurement one is a button, which opens its figures */
+.coche { display: inline-flex; color: var(--ok); } /* set on the baseline, level with the neighboring figures */
+button.coche { border: 0; background: none; padding: .4rem; margin: -.4rem; border-radius: 4px; }
+button.coche:hover { background: var(--voile); }
+button.coche:focus-visible { outline: 2px solid var(--vif); outline-offset: 1px; }
+/* Measurement figures: native window, centered. Its styles are set explicitly: it inherits from its cell, not from the page. */
+.fiche-mesure { border: 1px solid var(--clair); padding: 1.6rem 1.8rem 1.4rem; width: calc(100% - 2rem); max-width: 30rem; box-shadow: 0 20px 60px rgba(12, 26, 69, .35);
+  background: #fff; color: var(--ink); font-family: var(--sans); font-size: 15px; font-weight: 400; line-height: 1.5; text-align: left; white-space: normal; }
+.fiche-mesure::backdrop { background: rgba(12, 26, 69, .25); }
+.fiche-mesure h2 { font-family: var(--titre); font-size: 19px; font-weight: 700; color: var(--marine); margin: 0; padding: 0; border: 0; }
+.fiche-mesure .retour { margin-top: 1.2rem; }
+.fiche-mesure button.btn-clair { background: #fff; }
+table.espace td:first-child { min-width: 0; }
+table.espace td.documents { white-space: normal; text-align: left; width: 34%; }
+table.espace td.documents a { white-space: nowrap; }
+@media (max-width: 640px) {
+  .feuille.large { padding: 26px 18px 30px 26px; }
+}
+/* Below the table's width (864 px at the tightest), cards rather than a horizontal scrollbar. */
+@media (max-width: 1120px) {
+  table.suivi thead { display: none; }
+  table.suivi tr { display: block; max-width: 34rem; padding: .7rem 0; border-bottom: 1px solid var(--rule); }
+  table.suivi td { display: flex; justify-content: space-between; gap: 1rem; border: 0; padding: .12rem 0; white-space: normal; text-align: right; background: none !important; }
+  table.suivi td::before { content: attr(data-l); color: var(--soft); text-align: left; }
+  table.suivi td:first-child { display: block; font-weight: 700; text-align: left; padding-bottom: .3rem; }
+  table.suivi td:first-child .sous, table.suivi td:first-child .roles { font-weight: 400; } /* only the title in bold */
+  table.suivi .motif { margin: .15rem 0 0 auto; text-align: right; }
+  table.suivi td:first-child::before { content: none; }
+  table.suivi td.etat { align-items: center; } /* check mark in the middle of its label's line, not at the top */
+  table.espace td.documents { width: auto; flex-wrap: wrap; justify-content: flex-end; gap: .2rem .45rem; min-width: 0; }
+  table.espace td.documents::before { margin-right: auto; }
+  /* Signer and readers under the subject, across the full width of the card */
+  table.espace td[data-l="Objet"] { flex-wrap: wrap; }
+  table.espace td[data-l="Objet"] .roles { flex-basis: 100%; text-align: right; }
+}

@@ -1,0 +1,106 @@
+#!/usr/bin/env python3
+"""Client documents in R2: check, upload, download. Details: scripts/r2.py.
+
+    scripts/documents ls                 R2 objects: key, size, MD5
+    scripts/documents verify             database, catalog, R2 and working copy match; exit code 1 otherwise
+    scripts/documents push <clé>…|--all  uploads the working copy objects that are missing or differ in R2
+    scripts/documents pull               downloads into the working copy the R2 objects it lacks, overwriting nothing
+    scripts/documents load <dossier>     initial load: copies the folder into the working copy, then push --all
+
+The catalog is written under the scripts/deploy lock. Local mode, for wrangler dev: MAROQUIN_R2_LOCAL=<--persist-to>.
+"""
+import argparse
+import shutil
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import r2 as R  # noqa: E402
+import lock  # noqa: E402
+
+
+def pull(r2):
+    """Downloads into the working copy the R2 objects it lacks. An object that differs is never overwritten: otherwise a
+    reissue stopped between placing a file and uploading it would resume from the old one. verify reports the
+    discrepancy."""
+    remote = r2.list_keys()
+    on_disk = R.local_files()
+    pulled, different = [], []
+    for key, o in sorted(remote.items()):
+        f = on_disk.get(key)
+        if f:
+            if R.md5(f.read_bytes()) != o['md5']:
+                different.append(key)
+            continue
+        data = r2.read(key)
+        if data is None or R.md5(data) != o['md5']:
+            raise R.R2Error(f'{key} : lecture incomplète')
+        target = R.DOCUMENTS / key
+        target.parent.mkdir(parents=True, exist_ok=True)
+        tmp = target.with_name(target.name + '.part')
+        tmp.write_bytes(data)
+        tmp.replace(target)
+        pulled.append(key)
+    print(f'{len(pulled)} objet(s) rapatrié(s) dans {R.DOCUMENTS}' + (f" : {', '.join(pulled[:10])}" if pulled else ''))
+    if different:
+        print(f"⚠ {len(different)} objet(s) différent(s) entre R2 et la copie de travail, gardés tels quels : {', '.join(different[:10])}")
+    return 0
+
+
+def main():
+    a = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    s = a.add_subparsers(dest='command', required=True)
+    s.add_parser('ls')
+    s.add_parser('verify')
+    p = s.add_parser('push')
+    p.add_argument('keys', nargs='*')
+    p.add_argument('--all', action='store_true')
+    s.add_parser('pull')
+    c = s.add_parser('load')
+    c.add_argument('folder')
+    a = a.parse_args()
+    r2 = R.R2()
+    try:
+        if a.command == 'ls':
+            for key, o in sorted(r2.list_keys().items()):
+                print(f"{o['taille']:>9}  {o['md5']}  {key}")
+            return 0
+        if a.command == 'verify':
+            discrepancies = R.check(r2, R.read_db(R.PAGES_SQL))
+            for e in discrepancies:
+                print(f'✗ {e}')
+            n = len(R.local_files())
+            print(f"{'✓' if not discrepancies else '⛔'} {n} objets dans la copie de travail, {len(discrepancies)} écart(s)")
+            return 1 if discrepancies else 0
+        if a.command == 'pull':
+            fd = lock.acquire('documents', 'scripts/documents pull')
+            try:
+                return pull(r2)
+            finally:
+                lock.release(fd)
+        if a.command in ('push', 'load'):
+            if a.command == 'load':
+                source = Path(a.folder)
+                for f in sorted(source.rglob('*')):
+                    key = str(f.relative_to(source))
+                    if f.is_file() and R.KEY.match(key):
+                        (R.DOCUMENTS / key).parent.mkdir(parents=True, exist_ok=True)
+                        shutil.copy2(f, R.DOCUMENTS / key)
+            keys = list(R.local_files()) if a.command == 'load' or a.all else a.keys
+            if not keys:
+                print('rien à envoyer : des clés, ou --all')
+                return 2
+            fd = lock.acquire('documents', f'scripts/documents {a.command}')
+            try:
+                sent = R.send(r2, keys)
+            finally:
+                lock.release(fd)
+            print(f'{len(sent)} objet(s) envoyé(s) dans R2 sur {len(keys)}')
+            return 0
+    except (R.R2Error, lock.Refusal) as e:
+        print(f'⛔ {e}', file=sys.stderr)
+        return getattr(e, 'code', 1)
+
+
+if __name__ == '__main__':
+    sys.exit(main())

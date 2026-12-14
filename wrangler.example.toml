@@ -1,0 +1,101 @@
+# Copy to wrangler.toml, which stays out of git, and fill in your own accounts, addresses and identity.
+# Deployment: scripts/deploy only, with a Cloudflare API token in CLOUDFLARE_API_TOKEN.
+name = "maroquin"
+main = "src/worker.js"
+compatibility_date = "2026-08-26"
+account_id = "00000000000000000000000000000000"
+workers_dev = false
+preview_urls = false
+
+[assets]
+directory = "./public"
+binding = "ASSETS"
+run_worker_first = true
+
+# The Worker's address. A request to another hostname of the Worker is redirected to the one of URL_CONNEXION.
+[[routes]]
+pattern = "maroquin.example.org/*"
+zone_name = "example.org"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "maroquin"
+database_id = "00000000-0000-0000-0000-000000000000"
+
+# Client documents: catalog, files and logos, read by src/documents.js. Written by scripts/maroquin, without deployment.
+[[r2_buckets]]
+binding = "DOCS"
+bucket_name = "maroquin-documents"
+jurisdiction = "eu"
+
+# Per-IP-address limit on the sign-in forms (src/worker.js): counter kept by Cloudflare, nothing in the database.
+[[ratelimits]]
+name = "LIMITE_CONNEXION"
+namespace_id = "1001"
+simple = { limit = 10, period = 60 }
+
+# Notifications (docs/2026-10-01-notifications.md): waiting for the issuer's signature, 08:00 reminder, retry of sends.
+[triggers]
+crons = ["*/15 * * * *"]
+
+[observability]
+enabled = true
+head_sampling_rate = 1
+
+[vars]
+# The issuer's sign-in to the tracking page (src/sign-in.js): Google only. Several addresses: comma-separated.
+ACCES_AUTORISES = "issuer@example.org"
+# Google OAuth client, callback on /suivi/retour. Secret: GOOGLE_CLIENT_SECRET.
+GOOGLE_CLIENT_ID = "000000000000-example.apps.googleusercontent.com"
+# Microsoft sign-in for clients (docs/2026-11-16-microsoft-sign-in.md): multi-tenant and personal-accounts application.
+# Secret: MICROSOFT_CLIENT_SECRET. Button and routes hidden as long as either is missing; "non" hides the button.
+MICROSOFT_CLIENT_ID = "00000000-0000-0000-0000-000000000000"
+MICROSOFT_BOUTON = "oui"
+# Emails through the HTTPS API of OCI Email Delivery (src/email.js), by an OCI identity limited to the sender's
+# compartment. Secret: OCI_CLE, the private key of that identity.
+OCI_REGION = "eu-paris-1"
+OCI_TENANCY = "ocid1.tenancy.oc1..example"
+OCI_UTILISATEUR = "ocid1.user.oc1..example"
+OCI_EMPREINTE = "00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00"
+OCI_COMPARTIMENT = "ocid1.compartment.oc1..example"
+EXPEDITEUR = "maroquin@example.org"
+EXPEDITEUR_NOM = "Camille Martin"
+REPONSE_A = "issuer@example.org"
+# Sign-in codes: from the address clients know (optional, EXPEDITEUR otherwise).
+EXPEDITEUR_CODE = "issuer@example.org"
+# Notifications to the issuer. Notifications to clients: AVIS_CLIENTS = "oui"; "essai" sends them for "(essai)" pages only.
+AVIS_A = "issuer@example.org"
+AVIS_CLIENTS = "oui"
+# The sign-in page, in the emails; its origin is the Worker's own address.
+URL_CONNEXION = "https://maroquin.example.org/connexion"
+# Documenso API (src/documenso.js); its origin may be embedded in the pages to sign. Secret: DOCUMENSO_API.
+DOCUMENSO_URL = "https://sign.example.org/api/v2"
+
+# The issuer: pages, emails and legal notice read it here, none of it is in the code. The texts insert these values as
+# written, into HTML too: no <, > or & in them.
+[vars.ISSUER]
+name = "Camille Martin"                          # signs the documents, sends the emails
+email = "issuer@example.org"                     # contact address shown on the pages
+company = "Société fictive des logiciels"
+short = "SFL"                                    # next to the logo, and in the sentences
+city = "Nantes"
+address = "2 place de l’Exemple, 44000 Nantes"
+site = "https://www.example.org/"                # the logo links there
+legal_notice = "https://www.example.org/legal/"
+language = "fr"                                  # the emails, and the pages for a browser in another language: fr or en
+# Inner markup of the 100 × 100 SVG logo. The class "losange" takes the bright color of public/ecrin.css.
+glyph = '<rect x="12" y="12" width="76" height="76" rx="6" fill="currentColor"/><polygon class="losange" points="50,22 70,50 50,78 30,50"/>'
+
+[vars.ISSUER.fr]
+company = "la Société fictive des logiciels"      # with its French article; the texts treat it as feminine
+short = "la SFL"
+legal = "SAS · SIRET 000 000 000 00000 · RCS Nantes · TVA FR00 000 000 000"
+
+[vars.ISSUER.en]
+legal = "SAS · SIRET 000 000 000 00000 · RCS Nantes · VAT FR00 000 000 000"
+
+# Certificate that seals the signed documents, published on the help page.
+[vars.ISSUER.certificate]
+fingerprint = "00:11:22:33:44:55:66:77:88:99:AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99:AA:BB:CC:DD:EE:FF"
+from = "01/01/2026"
+until = "31/12/2035"

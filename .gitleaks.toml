@@ -1,0 +1,10 @@
+# Default gitleaks rules, except for the test keys: generated at runtime, the PEM there is only a template.
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Test keys generated at runtime"
+condition = "AND"
+regexTarget = "match"
+regexes = ['''-----BEGIN PRIVATE KEY-----\\n\$\{''']
+paths = ['''^tests/[^/]+\.test\.mjs$''']
