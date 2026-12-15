@@ -11,6 +11,7 @@ import { openSession } from '../src/sign-in.js';
 import { views } from '../src/views.js';
 import { locale } from '../src/i18n.js';
 import { remind, send } from '../src/notifications.js';
+import { todayParis, firstIssue } from '../src/acceptance.js';
 import { ISSUER } from './identity.mjs';
 
 // In-memory SQLite database with the real schema, and its D1-like adapter. Retention gets one of its own (§ 7): it
@@ -272,18 +273,26 @@ check('fiche du lecteur : l’accord en lecture, sans retrait', readerAfter.incl
 const english = await read(`/suivi/${MARGE}`, { cookie: ckIssuer, requestHeaders: { 'accept-language': 'en' } });
 check('fiche en anglais : l’accord noté', english.includes('<h2>Acceptance</h2>') && english.includes('Accepted on 24/10/2026, recorded by you: meeting.'));
 
-// 8f. The note: control characters and doubled spaces out, 200 characters at most, cut by character
+// 8f. The note: control characters and doubled spaces out, 200 characters at most, cut by character. Both bounds of the
+// date are included: 209902-21 noted on its first issue day, 209901-12 today.
 const long = `Bon de commande <b>4521</b>,\n\tsigné   le 21/10. ${'x'.repeat(250)}`;
-await noteOn('jetonplanningnote001', { a: '2026-10-21', origine: 'bon_de_commande', note: long });
+await noteOn('jetonplanningnote001', { a: '2026-10-05', origine: 'bon_de_commande', note: long });
 const longRow = rowOf('jetonplanningnote001');
 check('noter : note coupée à 200 caractères', longRow?.note?.length === 200 && longRow.note.startsWith('Bon de commande <b>4521</b>, signé le 21/10. xx'),
   longRow?.note?.slice(0, 60));
 const planningDetail = await read('/suivi/jetonplanningnote001', { cookie: ckIssuer });
 check('fiche : la note échappée, l’origine en clair', planningDetail.includes('Bon de commande &lt;b&gt;4521&lt;/b&gt;, signé le 21/10.')
   && !planningDetail.includes('<b>4521') && planningDetail.includes(`noté par vous${F}: bon de commande.`));
-await noteOn('jetonbinote000000001', { a: '2026-10-22', origine: 'autre', note: '😀'.repeat(250) });
+await noteOn('jetonbinote000000001', { a: '2026-10-25', origine: 'autre', note: '😀'.repeat(250) });
 const emoji = rowOf('jetonbinote000000001')?.note || '';
 check('noter : note coupée par caractère, jamais au milieu d’un emoji', emoji === '😀'.repeat(200), `${Array.from(emoji).length}`);
+check('noter : bornes comprises, le jour de la première émission et aujourd’hui', longRow?.a === '2026-10-05'
+  && rowOf('jetonbinote000000001')?.a === '2026-10-25', `${longRow?.a} ${rowOf('jetonbinote000000001')?.a}`);
+// The rules themselves: today in Paris, not in UTC, and the first issue of a reissued quote, not its later issue date.
+check('aujourd’hui : heure de Paris, pas UTC', todayParis(new Date('2026-10-25T23:30:00Z')) === '2026-10-26'
+  && todayParis(new Date('2026-12-31T23:30:00Z')) === '2027-01-01' && todayParis(new Date('2026-10-25T21:30:00Z')) === '2026-10-25');
+check('première émission : la première version avant la date d’émission', firstIssue({ emis: '24/11/2026', versions: [{ version: 1, emis: '20/10/2026' }] }) === '2026-10-20'
+  && firstIssue({ emis: '20/10/2026' }) === '2026-10-20' && firstIssue({}) === null);
 
 // 8g. A quote declined in Documenso: the acceptance is noted over the refusal, then withdrawn, after a confirmation page,
 // and the refusal comes back
