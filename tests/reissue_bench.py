@@ -306,7 +306,7 @@ def attempt(world, command, a):
 
 
 def accepted_quote(cosigners, readers):
-    """Scenario « accepte » (2026-12-15): an acceptance noted on the signer's page freezes the quote. reissue, then cosign
+    """Scenario `accepte` (2026-12-15): an acceptance noted on the signer's page freezes the quote. reissue, then cosign
     with a new address: each one stops on the acceptance before any envelope."""
     with tempfile.TemporaryDirectory() as t:
         t = pathlib.Path(t)
@@ -333,6 +333,29 @@ def accepted_quote(cosigners, readers):
         return first and second
 
 
+def after_ordinary_stop(title, cosigners, readers, table, row, expected):
+    """A first run stops on "rien à réémettre" (nothing to reissue), after the guards: etat.json keeps them as passed
+    (2026-12-15). Then a row lands on the signer's page, an acceptance or a signature, and the quote is edited in Indy:
+    the next run checks the guards again and stops on that row, before any envelope."""
+    with tempfile.TemporaryDirectory() as t:
+        t = pathlib.Path(t)
+        root, home = t / 'repo', t / 'home'
+        root.mkdir(); home.mkdir()
+        number = '209912-99'
+        world = World(root, number, cosigners, readers)
+        m = load(home)
+        world.plug(m)
+        edited, world.new_pdf = world.new_pdf, (root / 'documents/f/DOSSIERESSAI00001' / f'Devis-{number}.pdf').read_bytes()
+        first, _, _ = attempt(world, m.reissue, args(number))
+        row = {'jeton': world.sig, **row}
+        world.db.execute(f"INSERT INTO {table} ({', '.join(row)}) VALUES ({', '.join('?' for _ in row)})", list(row.values()))
+        world.db.commit()
+        world.new_pdf = edited
+        message, envelopes, untouched = attempt(world, m.reissue, args(number))
+        ok = 'rien à réémettre' in first and message.startswith('arrêt') and untouched and expected in message and not envelopes
+        return check(title, ok, f'{first[:90]} → {message} ; enveloppes créées : {len(envelopes)}')
+
+
 COS2 = [('Bob Second', 'bob@example.com'), ('Carole Seconde', 'carole@example.com')]
 READERS = [('Dan Lecteur', 'dan@example.com'), ('Eve Lectrice', 'eve@example.com')]
 results = [
@@ -349,6 +372,11 @@ results = [
     scenario('refus d’un second signataire en base', COS2, READERS, refusal=('bob@example.com', '2026-12-01T10:00:00Z'), expected_stop='refus de bob@example.com'),
     scenario('devis déjà signé', COS2, READERS, signature=True, expected_stop='signature ou refus en base'),
     accepted_quote(COS2, READERS),
+    after_ordinary_stop('devis inchangé, puis accord noté : réémission refusée, aucune enveloppe', COS2, READERS, 'acceptation',
+                        {'a': '2026-12-02', 'moyen': 'note', 'origine': 'email', 'version': 2, 'enregistre_le': '2026-12-02T16:00:00Z'},
+                        'devis accepté le 02/12/2026'),
+    after_ordinary_stop('devis inchangé, puis signé : réémission refusée, aucune enveloppe', COS2, READERS, 'signature',
+                        {'statut': 'signe', 'a': '2026-12-02T10:00:00Z'}, 'signature ou refus en base'),
 ]
 print(f'{sum(results)} sur {len(results)} scénarios bons')
 sys.exit(0 if all(results) else 1)

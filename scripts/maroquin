@@ -655,13 +655,15 @@ def reissue(a):
     # An acceptance, noted by the issuer or given online, is stored on the signer's page: it freezes the quote (2026-12-15).
     accepted = d1(f"SELECT a FROM acceptation WHERE jeton = '{sig['jeton']}'")
     # Since 2026-10-30, a quote already read can be reissued too: the version says so, the old one stays available, replaced.
-    # Only a signature, a refusal or an acceptance stops it.
-    if 'gardes' not in r and signed:
+    # Only a signature, a refusal or an acceptance stops it. These stops run until this reissue has its first new envelope,
+    # whatever 'gardes' says: a run stopped later, quote unchanged or not pending in Indy, leaves 'gardes' in etat.json
+    # (2026-12-15). Once an envelope exists, the reissue is under way: a resume skips them and completes it.
+    if 'enveloppe' not in r and signed:
         stop(f'réémission refusée : signature ou refus en base. Le devis est clos : un devis neuf.')
-    if 'gardes' not in r and refusal:
+    if 'enveloppe' not in r and refusal:
         stop(f"réémission refusée : refus de {', '.join(refusal)} en base, à regarder avant toute réémission.")
     # Acceptance last: only a refusal can sit under it, and withdrawing the acceptance would not lift that refusal's stop.
-    if 'gardes' not in r and accepted:
+    if 'enveloppe' not in r and accepted:
         stop(f"réémission refusée{F}: devis accepté le {day(accepted[0]['a'])}. Retirer d’abord l’accord noté dans le suivi, puis relancer la même commande.")
     if 'gardes' not in r:
         say(f'{visits} visite(s), {sign_ins} connexion(s) depuis la création : '
