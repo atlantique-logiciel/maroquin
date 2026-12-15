@@ -73,6 +73,7 @@ export default (id) => ({
   },
   // Status in the toolbar: one label, or a long one and a short one for a phone.
   status: {
+    accepted: 'Accepté',
     signed: 'Signé',
     declined: 'Refusé',
     expired: 'Échu',
@@ -124,6 +125,7 @@ export default (id) => ({
     awaitingSigner: 'en attente du signataire',
     openedNotSigned: 'ouverte, pas signée',
     notOpened: 'pas encore ouverte',
+    acceptedOn: (date) => `accepté le ${date}`,
     signedOn: (date) => `signé le ${date}`,
     declinedOn: (date) => `refusé le ${date}`,
     expiredOn: (date) => `échu le ${date}`,
@@ -155,6 +157,8 @@ export default (id) => ({
     quoteExpired: (date) => `Devis échu le ${date}.`,
     quoteValidUntil: (date) => `Devis valable jusqu’au ${date}.`,
     toSignByBoth: 'À signer en ligne par les deux parties.',
+    // Quote accepted outside the signature (2026-12-15), in the same place; never read by public/ecrin.js.
+    quoteAcceptedOn: 'Devis accepté le',
     amountHtml: (amount, ttc) => `<strong>${amount}${N}HT</strong>, soit ${ttc}${N}TTC.`,
     // Signature boxes.
     issuerSignature: (date) => `${id.name}, le ${date}`,
@@ -163,6 +167,8 @@ export default (id) => ({
     decline: 'Refuser la signature',
     signedOnline: (date, by) => `Signé en ligne le ${date}${by ? ` par ${by}` : ''}.`,
     declinedOnline: (date) => `Refusé en ligne le ${date}.`,
+    // Acceptance noted by the issuer: its date only, the origin stays in the tracking page.
+    acceptedNoted: (date) => `Accord du ${date}.`,
     expiredClosed: (date) => `Devis échu le ${date}${F}: signature close.`,
     awaitingTheirSignature: 'En attente de sa signature.',
     reservedForRecipient: 'Signature réservée au destinataire.',

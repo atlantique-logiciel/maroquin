@@ -68,6 +68,7 @@ export default (id) => ({
   },
   // Status in the toolbar: one label, or a long one and a short one for a phone.
   status: {
+    accepted: 'Accepted',
     signed: 'Signed',
     declined: 'Declined',
     expired: 'Expired',
@@ -119,6 +120,7 @@ export default (id) => ({
     awaitingSigner: 'awaiting the signer',
     openedNotSigned: 'opened, not signed',
     notOpened: 'not opened yet',
+    acceptedOn: (date) => `accepted on ${date}`,
     signedOn: (date) => `signed on ${date}`,
     declinedOn: (date) => `declined on ${date}`,
     expiredOn: (date) => `expired on ${date}`,
@@ -151,6 +153,8 @@ export default (id) => ({
     quoteExpired: (date) => `Quote expired on ${date}.`,
     quoteValidUntil: (date) => `Quote valid until ${date}.`,
     toSignByBoth: 'To be signed online by both parties.',
+    // Quote accepted outside the signature (2026-12-15), in the same place; never read by public/ecrin.js.
+    quoteAcceptedOn: 'Quote accepted on',
     amountHtml: (amount, ttc) => `<strong>${amount}${N}excl.${N}VAT</strong>, i.e. ${ttc}${N}incl.${N}VAT.`,
     // Signature boxes.
     issuerSignature: (date) => `${id.name}, ${date}`,
@@ -159,6 +163,8 @@ export default (id) => ({
     decline: 'Decline to sign',
     signedOnline: (date, by) => `Signed online on ${date}${by ? ` by ${by}` : ''}.`,
     declinedOnline: (date) => `Declined online on ${date}.`,
+    // Acceptance noted by the issuer: its date only, the origin stays in the tracking page.
+    acceptedNoted: (date) => `Accepted on ${date}.`,
     expiredClosed: (date) => `Quote expired on ${date}: signing closed.`,
     awaitingTheirSignature: 'Awaiting their signature.',
     reservedForRecipient: 'Signing is reserved for the recipient.',

@@ -186,11 +186,14 @@ ${content}
     const client = clientOf(o);
     const forClient = P.offer.forClient({ pour: esc(client.pour), nom: esc(client.nom) });
     const recipientLink = linkOf(d);
+    // Quote accepted outside the signature (2026-12-15), noted by the issuer: it wins over a refusal and over expiry, and
+    // nothing is left to sign or decline. Never an agreement, signed in Documenso by both sides.
+    const acceptedOn = agreement ? null : d.acceptation_a || null;
     const signedOn = d.signature_statut === 'signe' ? d.signature_a : null;
     // Refusal by the signer, received from the webhook like the signature: the document can no longer be signed, and the
     // page says so.
     // Several signers: the refusal of one closes only their page, as long as another can sign.
-    const declinedOn = d.signature_statut === 'refuse' ? d.signature_a : d.signature_statut ? null : d.refuse_le || null;
+    const declinedOn = acceptedOn ? null : d.signature_statut === 'refuse' ? d.signature_a : d.signature_statut ? null : d.refuse_le || null;
     const several = signers.length > 1;
     // The issuer's signature, received from the webhook (table signature_emetteur): while it is missing, the client's stays closed.
     const issuerOn = agreement ? d.emetteur_signe_le || null : null;
@@ -200,8 +203,8 @@ ${content}
     const readOnly = Boolean(d.page_signataire) && !d.cosigne;
     // Expired quote (closing approved on 2026-10-20): past its validity, neither signature nor refusal, a new
     // quote to resume. The envelope expires at the same instant in Documenso.
-    const expired = !agreement && !signedOn && !declinedOn && isExpired(o, now);
-    const link = preview || signedOn || declinedOn || expired || readOnly || (agreement && !issuerOn) ? null : recipientLink;
+    const expired = !agreement && !acceptedOn && !signedOn && !declinedOn && isExpired(o, now);
+    const link = preview || acceptedOn || signedOn || declinedOn || expired || readOnly || (agreement && !issuerOn) ? null : recipientLink;
     // Files served by the page itself, behind its guard (worker.js, servirPiece): never the file's address.
     const pdf = pdfOf(d) ? `/o/${d.jeton}/${agreement ? 'accord' : 'devis'}.pdf` : null;
     const list = sectionsOf(offer);
@@ -259,20 +262,23 @@ ${s.html}${s.classe === 'resume' && versionMention(o) ? `\n<p class="version">${
     const state = agreement
       ? (signedOn ? `${P.offer.agreementSignedOn} ${DATE_DAY(signedOn)}.` : declinedOn ? `${P.offer.agreementDeclinedOn} ${DATE_DAY(declinedOn)}.`
         : issuerOn ? `${P.offer.issuerSignedOn} ${DATE_DAY(issuerOn)}.` : P.offer.toSignByBoth)
-      : (signedOn ? `${P.offer.quoteSignedOn} ${DATE_DAY(signedOn)}.` : declinedOn ? `${P.offer.quoteDeclinedOn} ${DATE_DAY(declinedOn)}.`
+      : (acceptedOn ? `${P.offer.quoteAcceptedOn} ${DATE_DAY(acceptedOn)}.`
+        : signedOn ? `${P.offer.quoteSignedOn} ${DATE_DAY(signedOn)}.` : declinedOn ? `${P.offer.quoteDeclinedOn} ${DATE_DAY(declinedOn)}.`
         : expired ? P.offer.quoteExpired(o.valide) : P.offer.quoteValidUntil(o.valide));
     const header = agreement
       ? `<p class="ref"><strong>${P.doc.documentOf(esc(o.emis))}</strong></p>`
       : `<p class="ref"><strong>${P.doc.quoteNo(esc(o.numero))}</strong><br>${o.version > 1 ? esc(versionMention(o)) : P.doc.issuedOn(esc(o.emis))}</p>`;
     const amount = agreement
       ? `<p class="montant"><span class="validite" data-signe="${issuerLink ? P.offer.issuerSignedOn : P.offer.agreementSignedOn}" data-refuse="${P.offer.agreementDeclinedOn}">${esc(state)}</span></p>`
-      : `<p class="montant">${P.offer.amountHtml(o.montant, o.ttc)} <span class="validite" data-refuse="${P.offer.quoteDeclinedOn}">${esc(state)}</span></p>`;
+      // Accepted: no signing panel, so no refusal for public/ecrin.js to write here.
+      : `<p class="montant">${P.offer.amountHtml(o.montant, o.ttc)} <span class="validite"${acceptedOn ? '' : ` data-refuse="${P.offer.quoteDeclinedOn}"`}>${esc(state)}</span></p>`;
 
     // Signature boxes: the issuer, then the client. Agreement: labels from the client's text, the issuer signs online.
     // Refusal (2026-10-19): under "Signer ici" (Sign here), the link opens the same panel on Documenso's refusal
     // window (?reject=true), which records it on behalf of the signer.
     // Without script, it leads to Documenso's signing page, with the refusal window open.
-    const clientZone = signedOn ? `<p class="signe">${P.offer.signedOnline(esc(P.dates.dateTime(signedOn)), esc(signedBy))}</p>`
+    const clientZone = acceptedOn ? `<p class="signe">${P.offer.acceptedNoted(esc(DATE_DAY(acceptedOn)))}</p>`
+      : signedOn ? `<p class="signe">${P.offer.signedOnline(esc(P.dates.dateTime(signedOn)), esc(signedBy))}</p>`
       : declinedOn ? `<p class="refuse">${P.offer.declinedOnline(esc(P.dates.dateTime(declinedOn)))}</p>`
       : expired ? `<p class="attente">${P.offer.expiredClosed(esc(o.valide))}</p>`
       : link ? `<a class="zone" id="zone-signature" href="${esc(link)}" target="_blank" rel="noopener" data-mesure="signer:${offer}" data-signer>${P.offer.signHere}</a>`
@@ -296,9 +302,9 @@ ${s.html}${s.classe === 'resume' && versionMention(o) ? `\n<p class="version">${
       <div class="cadre-sig"><strong>${forClient}</strong><p>${esc(signer)}${jobTitle ? `, ${esc(jobTitle)}` : ''}</p>
         ${clientZone}</div>`;
     // Declined or expired document: nothing left to sign, nor to download signed. The notes on the signature give way to
-    // an address to write to, to resume (review of 2026-10-19).
+    // an address to write to, to resume (review of 2026-10-19). Accepted: no note at all.
     const or = ` ${P.common.or} `;
-    const notes = declinedOn ? `<p class="petit">${P.offer.resumeHtml(MAIL)}</p>`
+    const notes = acceptedOn ? '' : declinedOn ? `<p class="petit">${P.offer.resumeHtml(MAIL)}</p>`
       : expired ? `<p class="petit">${P.offer.newQuoteHtml(MAIL)}</p>`
       : readOnly
       ? `<p class="petit">${P.offer.readOnly(several ? signers.map((x) => esc(x.nom)).join(or) : esc(signer), agreement)}</p>`
@@ -333,7 +339,7 @@ ${s.html}${s.classe === 'resume' && versionMention(o) ? `\n<p class="version">${
       ${frames}
     </div>
     ${notes}
-    ${declinedOn || expired ? '' : `<p class="petit aide"><a href="/aide/signature" target="_blank" rel="noopener">${P.offer.readingHelp(agreement)}</a></p>`}
+    ${acceptedOn || declinedOn || expired ? '' : `<p class="petit aide"><a href="/aide/signature" target="_blank" rel="noopener">${P.offer.readingHelp(agreement)}</a></p>`}
   </section>
   <p class="mentions">${legalNotice(bank)}</p>
 </article>`;
@@ -350,7 +356,8 @@ ${s.html}${s.classe === 'resume' && versionMention(o) ? `\n<p class="version">${
         trail: preview
           ? [ISSUER_ROOT, { libelle: displayName(d.nom), href: `/suivi/${d.jeton}` }, { libelle: docName(o) }]
           : [READER_ROOT, { libelle: docName(o) }],
-        status: signedOn ? P.status.signed : declinedOn ? P.status.declined : expired ? P.status.expired : preview ? P.status.preview : readOnly ? P.status.awaiting : P.status.toSign,
+        status: acceptedOn ? P.status.accepted : signedOn ? P.status.signed : declinedOn ? P.status.declined : expired ? P.status.expired
+          : preview ? P.status.preview : readOnly ? P.status.awaiting : P.status.toSign,
         pdf: signedOn && pdf ? signed(1) : pdf,
         pdfLabel: agreement ? (signedOn ? [P.files.signedAgreement, P.files.signedPdf] : [P.files.agreementPdf, P.files.pdf]) : signedOn ? [P.files.signedQuote, P.files.signedPdf] : undefined,
         link: link, key: offer, document: true, rail: true,
@@ -519,6 +526,8 @@ ${preview ? '' : dialog(agreement)}${link ? signaturePanel(link, o, offer) : iss
   function renderMeasurements(m, { reader, pageToken, name, preview = false, pages = null, now = new Date(), note = null, error = null }) {
     const o = OFFERS[m.offre || 'securite'];
     const agreement = isAgreement(o);
+    // Quote accepted outside the signature (2026-12-15): first of the states, a date without a time.
+    const acceptedOn = agreement ? null : m.acceptation?.a || null;
     const expired = !m.signature && isExpired(o, now);
     let content;
     if (!m.visites.length) {
@@ -554,7 +563,8 @@ ${preview ? '' : dialog(agreement)}${link ? signaturePanel(link, o, offer) : iss
   <div><dt>${P.measurements.opens}</dt><dd>${groups.length}</dd></div>
   <div><dt>${P.measurements.readingTime}</dt><dd>${duration(total)}</dd></div>
   <div><dt>${P.measurements.lastOpened}</dt><dd>${esc(P.dates.short(new Date(last.debut)))}</dd></div>
-  ${reader ? `<div><dt>${P.common.signature}</dt><dd>${m.signature?.statut === 'signe' ? P.states.signedOn(esc(P.dates.short(new Date(m.signature.a))))
+  ${reader ? `<div><dt>${P.common.signature}</dt><dd>${acceptedOn ? P.states.acceptedOn(esc(DATE_DAY(acceptedOn)))
+      : m.signature?.statut === 'signe' ? P.states.signedOn(esc(P.dates.short(new Date(m.signature.a))))
       : m.signature?.statut === 'refuse' ? P.states.declinedOn(esc(P.dates.short(new Date(m.signature.a))))
       : expired ? P.states.expiredOn(esc(o.valide))
       : m.lectureSeule ? P.states.awaitingSigner
@@ -806,11 +816,14 @@ ${block}
         const agreement = isAgreement(o);
         const pageToken = esc(l.jeton);
         const pdf = pdfOf(l) ? `/o/${l.jeton}/${agreement ? 'accord' : 'devis'}.pdf` : null;
-        const expired = !l.statut && isExpired(o, now);
-        const state = l.statut === 'signe' ? P.states.signedOn(date(l.a)) : l.statut === 'refuse' ? P.states.declinedOn(date(l.a))
+        // Quote accepted outside the signature (2026-12-15): it wins over a refusal and over expiry, nothing left to sign.
+        const acceptedOn = agreement ? null : l.acceptation_a || null;
+        const expired = !acceptedOn && !l.statut && isExpired(o, now);
+        const state = acceptedOn ? P.states.acceptedOn(date(acceptedOn))
+          : l.statut === 'signe' ? P.states.signedOn(date(l.a)) : l.statut === 'refuse' ? P.states.declinedOn(date(l.a))
           : expired ? P.states.expiredOn(esc(o.valide)) : l.page_signataire && !l.cosigne ? P.states.awaitingSignature : P.states.toSign;
         const isSigned = l.statut === 'signe';
-        const toSign = !isSigned && l.statut !== 'refuse' && !expired && (!l.page_signataire || Boolean(l.cosigne));
+        const toSign = !acceptedOn && !isSigned && l.statut !== 'refuse' && !expired && (!l.page_signataire || Boolean(l.cosigne));
         const files = [
           toSign ? `<a href="/o/${pageToken}#signer">${P.toolbar.sign}</a>` : '',
           pdf && !isSigned ? `<a href="${esc(pdf)}" target="_blank" rel="noopener">${agreement ? P.files.agreementPdf : P.files.quotePdf}</a>` : '',

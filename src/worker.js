@@ -226,15 +226,19 @@ async function serveSignedPdf(env, T, d, order) {
 const isTest = (d) => /\(essai\)/.test(d.nom || '');
 
 // A page withdrawn by the issuer no longer exists for anyone: no page, no measurement, no PDF. Only the tracking page sees it.
+// The acceptance of a quote (2026-12-15) is read on the group, like its signature: the signer's page carries it.
 async function recipient(env, pageToken, { withdrawn = false } = {}) {
   if (!TOKEN.test(pageToken || '')) return null;
   return env.DB.prepare(
     `SELECT d.*, s.statut AS signature_statut, s.a AS signature_a, g.nom AS signataire_nom, g.fonction AS signataire_fonction,
-            e.a AS emetteur_signe_le, s.par AS signe_par, p.nom AS signe_par_nom
+            e.a AS emetteur_signe_le, s.par AS signe_par, p.nom AS signe_par_nom,
+            x.a AS acceptation_a, x.moyen AS acceptation_moyen, x.origine AS acceptation_origine, x.note AS acceptation_note,
+            x.version AS acceptation_version
        FROM destinataire d LEFT JOIN signature s ON s.jeton = COALESCE(d.page_signataire, d.jeton)
        LEFT JOIN destinataire g ON g.jeton = COALESCE(d.page_signataire, d.jeton)
        LEFT JOIN destinataire p ON p.jeton = s.par
        LEFT JOIN signature_emetteur e ON e.enveloppe = g.enveloppe
+       LEFT JOIN acceptation x ON x.jeton = COALESCE(d.page_signataire, d.jeton)
       WHERE d.jeton = ?${withdrawn ? '' : ' AND d.retire_le IS NULL'}`,
   ).bind(pageToken).first();
 }
@@ -369,10 +373,10 @@ async function reminderBlockOf(env, d) {
   return { firstName: shortName(d.nom).split(/\s+/)[0], trace, open: canRemind(d) && emailReady(env), allowedOn: await reminderAllowedOn(env, d.jeton) };
 }
 
-// "Relancer" (Send a reminder) button: the signer's page of a numbered quote, not signed, declined, expired or withdrawn,
-// with an address. A co-signer can also be reminded, as long as they have not declined.
+// "Relancer" (Send a reminder) button: the signer's page of a numbered quote, not accepted, signed, declined, expired or
+// withdrawn, with an address. A co-signer can also be reminded, as long as they have not declined.
 const canRemind = (d) => Boolean(OFFERS[d.offre]?.numero) && !isAgreement(OFFERS[d.offre]) && (!d.page_signataire || Boolean(d.cosigne))
-  && !d.retire_le && !d.refuse_le && Boolean(d.email) && !d.signature_statut && !isExpired(OFFERS[d.offre]);
+  && !d.retire_le && !d.refuse_le && Boolean(d.email) && !d.acceptation_a && !d.signature_statut && !isExpired(OFFERS[d.offre]);
 
 // "Prévenir" (Notify) button: the signer's page of an agreement that the issuer has signed, and that the signer has neither
 // signed nor declined; an address to write to.
@@ -407,7 +411,12 @@ async function measurements(env, pageToken) {
   const d = await env.DB.prepare('SELECT offre, page_signataire, cosigne, refuse_le, refus_motif FROM destinataire WHERE jeton = ?').bind(pageToken).first();
   const sig = await env.DB.prepare('SELECT statut, a, motif FROM signature WHERE jeton = ?').bind(d?.page_signataire || pageToken).first()
     || (d?.refuse_le ? { statut: 'refuse', a: d.refuse_le, motif: d.refus_motif } : null);
-  return { visites: visits, sections, clics: clicks, accord: agreement?.a, offre: d?.offre || null, signature: sig || null, lectureSeule: Boolean(d?.page_signataire) && !d?.cosigne };
+  // The document's acceptance, on the signer's page like its signature. signataire: the signer's own page, neither a reader
+  // nor a co-signer.
+  const acceptance = await env.DB.prepare('SELECT a, moyen, origine, note, version, enregistre_le FROM acceptation WHERE jeton = ?')
+    .bind(d?.page_signataire || pageToken).first();
+  return { visites: visits, sections, clics: clicks, accord: agreement?.a, offre: d?.offre || null, signature: sig || null,
+    acceptation: acceptance || null, lectureSeule: Boolean(d?.page_signataire) && !d?.cosigne, signataire: Boolean(d) && !d.page_signataire };
 }
 
 // One row per page sent, for the tracking table.
@@ -934,8 +943,8 @@ async function health(env) {
 
 // ─── Routing ─────────────────────────────────────────────────────────────────
 // Recipient records (2026-10-01, the site's legal notice): kept three years after the last
-// contact, five years after the quote's signature (limitation period between merchants, art. L110-4 of the French
-// Commercial Code).
+// contact, five years after the quote's signature or acceptance (limitation period between merchants, art. L110-4 of the
+// French Commercial Code). The date of the yes stands for the signature's (2026-12-15).
 // A quote is deleted as a whole, signer and readers together: never a reader without their signer's page.
 // Last contact: page creation, sign-in, measured visit, withdrawal. Nothing is written about a reading without consent.
 const YEARS_WITHOUT_SIGNATURE = 3;
@@ -945,12 +954,14 @@ const PURGE_BATCH = 100;
 
 export async function eraseExpiredRecords(env, now = new Date()) {
   const pages = (await env.DB.prepare(
-    `SELECT d.jeton, COALESCE(d.page_signataire, d.jeton) AS groupe, d.cree_le, d.dernier_contact, d.retire_le, s.statut, s.a AS signe_le
-       FROM destinataire d LEFT JOIN signature s ON s.jeton = COALESCE(d.page_signataire, d.jeton)`,
+    `SELECT d.jeton, COALESCE(d.page_signataire, d.jeton) AS groupe, d.cree_le, d.dernier_contact, d.retire_le, s.statut, s.a AS signe_le,
+            x.a AS accepte_le
+       FROM destinataire d LEFT JOIN signature s ON s.jeton = COALESCE(d.page_signataire, d.jeton)
+       LEFT JOIN acceptation x ON x.jeton = COALESCE(d.page_signataire, d.jeton)`,
   ).all()).results;
   const groups = {};
   for (const p of pages) {
-    const g = (groups[p.groupe] ||= { jetons: [], contact: '', signeLe: p.statut === 'signe' ? p.signe_le : null });
+    const g = (groups[p.groupe] ||= { jetons: [], contact: '', signeLe: p.accepte_le || (p.statut === 'signe' ? p.signe_le : null) });
     g.jetons.push(p.jeton);
     for (const x of [p.cree_le, p.dernier_contact, p.retire_le]) if (x && x > g.contact) g.contact = x;
   }
@@ -975,6 +986,7 @@ export async function eraseExpiredRecords(env, now = new Date()) {
       env.DB.prepare(`DELETE FROM visite WHERE jeton IN (${placeholders})`).bind(...batch),
       env.DB.prepare(`DELETE FROM choix WHERE jeton IN (${placeholders})`).bind(...batch),
       env.DB.prepare(`DELETE FROM signature WHERE jeton IN (${placeholders})`).bind(...batch),
+      env.DB.prepare(`DELETE FROM acceptation WHERE jeton IN (${placeholders})`).bind(...batch),
       env.DB.prepare(`DELETE FROM avis WHERE jeton IN (${placeholders})`).bind(...batch),
       env.DB.prepare(`DELETE FROM destinataire WHERE jeton IN (${placeholders})`).bind(...batch),
     ]);
@@ -1238,8 +1250,10 @@ async function dispatch(request, env, T, ctx) {
     if (!forAddress) return redirect('/suivi');
     const offers = (await env.DB.prepare(
       `SELECT d.jeton, d.offre, d.pdf_securite, d.pdf_bi, d.pdf, d.cree_le, d.page_signataire, d.cosigne,
-              COALESCE(s.statut, CASE WHEN d.refuse_le IS NOT NULL THEN 'refuse' END) AS statut, COALESCE(s.a, d.refuse_le) AS a
+              COALESCE(s.statut, CASE WHEN d.refuse_le IS NOT NULL THEN 'refuse' END) AS statut, COALESCE(s.a, d.refuse_le) AS a,
+              x.a AS acceptation_a
          FROM destinataire d LEFT JOIN signature s ON s.jeton = COALESCE(d.page_signataire, d.jeton)
+         LEFT JOIN acceptation x ON x.jeton = COALESCE(d.page_signataire, d.jeton)
         WHERE d.email = ? AND d.offre IS NOT NULL AND d.retire_le IS NULL ORDER BY d.cree_le DESC, d.nom`,
     ).bind(forAddress).all()).results;
     // Roles for each quote, names only; and the name of the signed-in person, for the bar.

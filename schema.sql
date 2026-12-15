@@ -10,7 +10,8 @@ CREATE TABLE IF NOT EXISTS destinataire (
   retire_le TEXT,                -- reader withdrawn by the issuer: their link no longer leads anywhere
   acces_verifie INTEGER NOT NULL DEFAULT 0, -- sign-in required to open the page (quote setting, by the issuer)
   fonction TEXT,                 -- signer's page: their job title at the client, shown next to their name
-  dernier_contact TEXT,          -- last sign-in or measured visit; record deleted 3 years later (5 years after the signature)
+  dernier_contact TEXT,          -- last sign-in or measured visit; record deleted 3 years later (5 years after the signature
+                                 -- or the acceptance)
   lien TEXT,                     -- recipient's Documenso signing link, for any document other than the first two quotes
   pdf TEXT,                      -- document's PDF in public/f/<dossier>/, same rule
   enveloppe TEXT,                -- document's Documenso envelope: the issuer's signature is read from it (table signature_emetteur)
@@ -55,6 +56,20 @@ CREATE TABLE IF NOT EXISTS signature (
   par TEXT                       -- page that signed, when the group has several signers; empty: the signer's page
 );
 -- Before 2026-11-27: ALTER TABLE signature ADD COLUMN par TEXT;
+
+-- Acceptance of a quote outside the signature (2026-12-15): noted by the issuer ('note'), or given online by the
+-- signer ('en_ligne', later). One per document, on the signer's page. It wins over expiry and refusal, and freezes the
+-- state: a later Documenso event is ignored. No IP address, no browser.
+CREATE TABLE IF NOT EXISTS acceptation (
+  jeton TEXT PRIMARY KEY REFERENCES destinataire(jeton),
+  a TEXT NOT NULL,               -- date of the yes, AAAA-MM-JJ when noted
+  moyen TEXT NOT NULL,           -- note | en_ligne
+  origine TEXT,                  -- noted: reunion | email | bon_de_commande | autre
+  note TEXT,                     -- noted: the issuer's note, 200 characters at most
+  version INTEGER NOT NULL,      -- version of the quote accepted
+  enregistre_le TEXT NOT NULL    -- ISO date of the record, server clock
+);
+-- Before 2026-12-15: this table did not exist, CREATE TABLE is enough.
 
 -- Sign-in by a code sent by email (docs/2026-09-29-client-area.md): one code per address, only its HMAC
 -- digest, 10 minutes, 5 attempts.

@@ -136,10 +136,11 @@ async function compose(env, l) {
         text: E.sign.text(...v, l.message), html: E.sign.html(...v, l.message ? esc(l.message) : null) };
     }
     case 'relance': {
-      // Numbered quote, page of the signer or of a co-signer, neither signed nor declined, not expired: otherwise, no
-      // reminder left to send.
+      // Numbered quote, page of the signer or of a co-signer, neither accepted, signed nor declined, not expired:
+      // otherwise, no reminder left to send.
       const signer = l.fil === l.jeton || (pg.cosigne && pg.page_signataire === l.fil);
       if (isAgreement(o) || !o.numero || !signer || pg.refuse_le || isExpired(o)) return null;
+      if (await first('SELECT 1 AS x FROM acceptation WHERE jeton = ?', l.fil)(env)) return null;
       if (await first('SELECT 1 AS x FROM signature WHERE jeton = ?', l.fil)(env)) return null;
       const v = [o, clientLink(env, pg, o), Boolean(pg.acces_verifie)];
       return { to: pg.email, subject: `${E.reminder.subject(o)}${test}`,
