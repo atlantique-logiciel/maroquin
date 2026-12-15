@@ -25,24 +25,27 @@ Decision of 2026-12-15.
 - Tracking detail view of the signer's page of a numbered quote: "Accord" (Acceptance) block, under "Signature".
 - "Version": the current version and its date, with no choice.
 - "Date du oui" (Date of acceptance): from the quote's first issue, its first version once reissued, to today, Paris time. Today by default. An earlier date would bring forward the erasure of the pages, five years after the acceptance.
-- "Origine" (Origin): "réunion", "e-mail", "bon de commande", "autre" (meeting, email, purchase order, other).
-- "Note", optional, an order number for instance: 200 characters at most, control characters and repeated spaces removed.
+- "Origine" (Origin): "réunion", "e-mail", "bon de commande", "autre" (meeting, email, purchase order, other). No default: the select opens on "Choisir l'origine" (Choose the origin), and an empty origin is refused.
+- "Note", optional, an order number for instance. Control characters become spaces, runs of spaces become one, and the ends are trimmed. Then 200 characters at most, cut by character.
 - "Noter l'accord" (Record the acceptance): `POST /suivi/<jeton>/acceptation`, the issuer's session and the same origin only. No email, to the client or to the issuer.
 - A date or an origin refused: back to the detail view, the cause at the top, nothing written.
-- No form for an agreement, a reader's or a co-signer's page, a withdrawn page, a quote signed in Documenso or already accepted.
-- A declined quote can take one: the latest yes wins.
+- No form for an agreement, a reader's or a co-signer's page, a withdrawn page, a quote signed in Documenso or already accepted, or a quote without a readable first issue in the catalog.
+- A declined quote can take one: a noted yes wins over any refusal, and withdrawing it brings the refusal back.
+- One row per document: a second note is refused, the first one stays.
 
 ## Withdrawal
 
-- Once noted, the block gives the date, the origin, the version and the note, then "Retirer l'accord noté" (Remove the recorded acceptance), for a typing error. On the signer's page only.
+- Once noted, the block gives the date, the origin, the version and the note.
+- The signer's detail view adds "Retirer l'accord noté" (Remove the recorded acceptance), for a typing error. The detail views of readers and co-signers show the acceptance read-only, and the route answers 404 for their pages.
 - A page states the effect first, then the withdrawal: `POST /suivi/<jeton>/acceptation/retirer`.
 - The pages return to their state before the acceptance: pending, expired or declined.
 
 ## Display
 
-- Order of states on the pages of the signer and readers, in the tracking table and in the client area: accepted, then signed, declined, expired, pending. An acceptance wins over expiry and refusal.
-- Signer's and readers' pages: "Accepté" (Accepted) in the bar, "Devis accepté le …" (Quote accepted on …) at the top, "Accord du …" (Accepted on …) in the client's box.
-- No more "Signer ici" (Sign here), refusal link or panel. The notes on signing and the Acrobat help are dropped.
+- Order of states on the pages of the signer, co-signers and readers, in the tracking table and in the client area: accepted, then signed, declined, expired, pending. An acceptance wins over expiry and refusal.
+- Pages of the signer, co-signers and readers: "Accepté" (Accepted) in the bar, "Devis accepté le …" (Quote accepted on …) at the top, "Accord du …" (Accepted on …) in the client's box.
+- The client's box names the signer and their job title on every page of the document, a co-signer's included: the acceptance is noted on the signer's page.
+- No more "Signer ici" (Sign here), refusal link or panel. The notes on signing, "Une seule signature suffit." (One signature is enough) and the Acrobat help are dropped.
 - Tracking page: a check mark, "Accepté le …" (Accepted on …) on hover, the origin in small type below, like the reason of a refusal. Filter "Acceptés" (Accepted).
 - Tracking detail view: the "Signature" block keeps the Documenso state, never "expired" once accepted.
 - Client area: "accepté le …" (accepted on …), no more "Signer" (Sign).
@@ -65,6 +68,7 @@ Decision of 2026-12-15.
 - `scripts/maroquin reissue` refuses an accepted quote: withdraw the noted acceptance in the tracking page first, then run the same command again.
 - Its stops on a signature, a refusal or an acceptance apply to every run until the reissue has its first new envelope, whatever its saved state says. After that, a resume completes the reissue.
 - `scripts/maroquin cosign` refuses an accepted quote: no second signer.
+- In the publishing tool, only `reissue` and `cosign` read the table.
 
 ## The issuer's Google sign-in
 
@@ -80,7 +84,7 @@ Noting an acceptance changes a page that the client reads: the issuer's Google a
 ## Deployment
 
 1. Database export, `scripts/export-db`.
-2. Table `acceptation` created in D1, `wrangler d1 execute --remote` with its statement from `schema.sql`. Before the new code reaches the Worker or the operator's checkout: the Worker, the daily monitor and the publishing tool all read it, and fail without it. The previous code ignores it.
+2. Table `acceptation` created in D1, `wrangler d1 execute --remote` with its statement from `schema.sql`. Before the new code reaches the Worker or the operator's checkout: the Worker, the daily monitor, and the publishing tool's `reissue` and `cosign` read it, and fail without it. The previous code ignores it. Without it, `/sante` answers 503: a deployment fails its probe, and `scripts/deploy --rollback` brings the previous version back.
 3. Deployment, `scripts/deploy`.
 4. `EMETTEUR_GOOGLE_HD`, then a deployment. At the next issuer sign-in, the sub from the Worker's log goes into `EMETTEUR_GOOGLE_SUB`, then a last deployment and one sign-out.
 5. Earlier yeses: none taken over, the issuer notes them one by one.
