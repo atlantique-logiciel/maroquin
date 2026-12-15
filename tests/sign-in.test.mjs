@@ -57,6 +57,10 @@ for (const [name, j, expected] of cases) {
   const r = await M.verifyIdToken(j, { clientId: 'client-google', nonce: 'n1' });
   check(name, expected ? (!r.refus && r.email === expected) : Boolean(r.refus), r.refus || r.email);
 }
+const workspace = await M.verifyIdToken(await jwt({ ...base, sub: '111', hd: 'example.com' }), { clientId: 'client-google', nonce: 'n1' });
+check('jeton : sub et domaine rendus', workspace.email === 'emetteur@example.com' && workspace.sub === '111' && workspace.hd === 'example.com', JSON.stringify(workspace));
+const consumer = await M.verifyIdToken(await jwt({ ...base, sub: '111' }), { clientId: 'client-google', nonce: 'n1' });
+check('jeton : hd à null sans domaine', !consumer.refus && consumer.sub === '111' && consumer.hd === null, JSON.stringify(consumer));
 
 // 3. Redirect to Google
 const departure = await M.googleStart(new URL('https://maroquin.example.org/suivi/google?retour=/suivi/abcdefghijklmnop'), env);
@@ -121,6 +125,55 @@ check('retourPour : adresse fixe d’un devis admise', M.returnFor('client', '/d
 check('retourPour : fausses adresses de document refusées', ['/document/x', '/document/D-2026', '/document/D-209901-12/x', '/document/209901-12'].every((c) => M.returnFor('client', c) === '/espace'));
 check('retourPour : faux chemins de page refusés', ['/o/abc', '/o/abcdefghijklmnop/x', '/o/../suivi', '//o/abcdefghijklmnop'].every((c) => M.returnFor('client', c) === '/espace'));
 check('retourPour : faux chemins de PDF refusés', ['/espace/pdfx', '/espace/pdf/abc/3', '/espace/pdf/../suivi', '/espace/pdf/abc/1/x', '/espace/pdf//1', '//evil.example/espace/pdf/abc/1'].every((c) => M.returnFor('client', c) === '/espace'));
+
+// 7. The issuer's Google account: Workspace domain (hd) and subject (sub), when configured. Never for a client.
+// back(claims, vars, authorize): the return from Google of section 4, with these claims in the token and these variables
+// in env. console.log is captured around the call only, since check prints through it: its lines come back in logs.
+const back = async (claims, vars = {}, authorize) => {
+  tokenResponse = { ok: true, json: async () => ({ id_token: await jwt({ ...base, nonce: passage.nonce, ...claims }) }) };
+  const logs = [];
+  const print = console.log;
+  console.log = (...a) => logs.push(a.join(' '));
+  try {
+    return { ...(await M.googleReturn(req(`suivi_passage=${passageValue}`), returnUrl(passage.state), { ...env, ...vars }, authorize ? { authorize } : undefined)), logs };
+  } finally {
+    console.log = print;
+  }
+};
+const clientRole = async (e) => (e === 'client@example.net' ? 'client' : null);
+check('émetteur : domaine exigé quand il est réglé', (await back({ hd: undefined }, { EMETTEUR_GOOGLE_HD: 'example.com' })).refus
+  && (await back({ hd: 'autre.com' }, { EMETTEUR_GOOGLE_HD: 'example.com' })).refus && !(await back({ hd: 'example.com' }, { EMETTEUR_GOOGLE_HD: 'example.com' })).refus);
+check('émetteur : sub épinglé', (await back({ sub: '333' }, { EMETTEUR_GOOGLE_SUB: '111,222' })).refus && !(await back({ sub: '222' }, { EMETTEUR_GOOGLE_SUB: '111,222' })).refus);
+check('émetteur : sans réglage, rien d’exigé', !(await back({ sub: '333', hd: undefined }, {})).refus);
+check('client : ni domaine ni sub exigés', !(await back({ email: 'client@example.net', hd: undefined }, { EMETTEUR_GOOGLE_HD: 'example.com' }, clientRole)).refus);
+
+const pinned = { EMETTEUR_GOOGLE_HD: 'example.com', EMETTEUR_GOOGLE_SUB: '111,222' };
+const otherDomain = await back({ sub: '222', hd: 'example.net' }, pinned);
+check('émetteur : refus nommé, domaine', otherDomain.refus === 'émetteur : domaine', otherDomain.refus);
+const otherSub = await back({ sub: '333', hd: 'example.com' }, pinned);
+check('émetteur : refus nommé, sub', otherSub.refus === 'émetteur : sub', otherSub.refus);
+const admitted = await back({ sub: '222', hd: 'example.com' }, pinned);
+check('émetteur : bon domaine et bon sub, session ouverte', !admitted.refus && admitted.role === 'emetteur' && /^suivi_session=/.test(admitted.cookies?.[0] || ''), admitted.refus);
+check('émetteur : jeton sans sub refusé quand le sub est épinglé', (await back({}, { EMETTEUR_GOOGLE_SUB: '111' })).refus === 'émetteur : sub');
+check('émetteur : liste des sub, espaces autour ignorés', !(await back({ sub: '222' }, { EMETTEUR_GOOGLE_SUB: ' 111 , 222 ' })).refus);
+check('émetteur : réglages vides, comme absents', !(await back({ sub: '333' }, { EMETTEUR_GOOGLE_HD: ' ', EMETTEUR_GOOGLE_SUB: ' , ' })).refus);
+check('émetteur : domaine sans égard à la casse', !(await back({ hd: 'example.com' }, { EMETTEUR_GOOGLE_HD: 'Example.COM' })).refus);
+
+// The log line that gives the issuer's sub to pin, written with escapes: U+2019 apostrophe, U+202F before the colon.
+const subLine = (sub) => `connexion Google de l\u2019émetteur, sub ${sub}\u202f: à épingler dans EMETTEUR_GOOGLE_SUB`;
+const unpinned = await back({ sub: '333' }, {});
+check('émetteur sans sub épinglé : une ligne de log, avec son sub seul', unpinned.logs.length === 1 && unpinned.logs[0] === subLine('333') && !unpinned.logs[0].includes('@'), unpinned.logs.join(' | '));
+check('émetteur, réglage du sub vide : la ligne aussi', (await back({ sub: '333' }, { EMETTEUR_GOOGLE_SUB: ' , ' })).logs.join(' | ') === subLine('333'));
+check('émetteur au sub épinglé : aucune ligne', (await back({ sub: '222' }, { EMETTEUR_GOOGLE_SUB: '111,222' })).logs.length === 0);
+check('émetteur refusé pour son domaine : aucune ligne', (await back({ sub: '333', hd: 'example.net' }, { EMETTEUR_GOOGLE_HD: 'example.com' })).logs.length === 0);
+check('client : aucune ligne', (await back({ email: 'client@example.net', sub: '444' }, {}, clientRole)).logs.length === 0);
+check('émetteur, jeton sans sub : aucune ligne', (await back({}, {})).logs.length === 0);
+
+// The rule alone: the cause, the domain first. Optional call, so that its absence reads as a failure, not a crash.
+check('issuerGoogleRefusal : la cause, ou null', M.issuerGoogleRefusal?.({ EMETTEUR_GOOGLE_HD: 'example.com' }, { sub: '1', hd: null }) === 'domaine'
+  && M.issuerGoogleRefusal?.({ EMETTEUR_GOOGLE_SUB: '111' }, { sub: '1', hd: null }) === 'sub'
+  && M.issuerGoogleRefusal?.({}, { sub: null, hd: null }) === null);
+check('issuerGoogleRefusal : le domaine avant le sub', M.issuerGoogleRefusal?.({ EMETTEUR_GOOGLE_HD: 'example.com', EMETTEUR_GOOGLE_SUB: '111' }, { sub: '1', hd: 'example.net' }) === 'domaine');
 
 console.log(failures ? `${failures} échec(s)` : 'tous les cas passent');
 process.exit(failures ? 1 : 0);

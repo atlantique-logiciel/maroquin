@@ -10,9 +10,10 @@
 //   /deconnexion        end of session
 //
 // The ID token is verified in full: RS256 signature against Google's public keys, issuer, audience, expiry, nonce,
-// address verified by Google. Access is decided afterward, by the address's role.
+// address verified by Google. Access is decided afterward, by the address's role. For the issuer only, the Google
+// Workspace domain (hd) and the Google account (sub) are then checked, when configured.
 // Worker secrets: GOOGLE_CLIENT_SECRET, MICROSOFT_CLIENT_SECRET, SESSION_SECRET. Variables: GOOGLE_CLIENT_ID,
-// MICROSOFT_CLIENT_ID.
+// MICROSOFT_CLIENT_ID, and the optional EMETTEUR_GOOGLE_HD and EMETTEUR_GOOGLE_SUB.
 
 const AUTHORIZATION = 'https://accounts.google.com/o/oauth2/v2/auth';
 const TOKEN = 'https://oauth2.googleapis.com/token';
@@ -146,8 +147,9 @@ async function googleKeys(force = false) {
   return byKid;
 }
 
-// Returns the verified address if the token is valid for this client and this nonce, otherwise a refusal reason.
-// Does not decide access: that depends on the address's role, checked by googleReturn.
+// Returns { email, sub, hd } if the token is valid for this client and this nonce, otherwise { refus }. hd, the Google
+// Workspace domain of the account, is null for any other account. Does not decide access: that depends on the
+// address's role, checked by googleReturn.
 export async function verifyIdToken(jwt, { clientId, nonce }) {
   const [t, c, s] = String(jwt || '').split('.');
   if (!t || !c || !s) return { refus: 'jeton illisible' };
@@ -170,7 +172,19 @@ export async function verifyIdToken(jwt, { clientId, nonce }) {
   if (!nonce || content.nonce !== nonce) return { refus: 'nonce' };
   if (content.email_verified !== true) return { refus: 'adresse non vérifiée' };
   const who = normalize(content.email);
-  return who ? { email: who } : { refus: 'adresse absente' };
+  return who ? { email: who, sub: content.sub || null, hd: content.hd || null } : { refus: 'adresse absente' };
+}
+
+// The issuer's Google account, pinned when configured: EMETTEUR_GOOGLE_HD, the Google Workspace domain its token must
+// carry, and EMETTEUR_GOOGLE_SUB, the Google accounts allowed, comma-separated. An unset or empty variable checks
+// nothing. Returns the cause of a refusal, 'domaine' or 'sub', otherwise null. Never applied to a client.
+const issuerGoogleSubs = (env) => String(env.EMETTEUR_GOOGLE_SUB || '').split(',').map((x) => x.trim()).filter(Boolean);
+export function issuerGoogleRefusal(env, { sub, hd }) {
+  const domain = normalize(env.EMETTEUR_GOOGLE_HD);
+  if (domain && normalize(hd) !== domain) return 'domaine';
+  const subs = issuerGoogleSubs(env);
+  if (subs.length && !subs.includes(sub)) return 'sub';
+  return null;
 }
 
 // ─── Sign-in flow ────────────────────────────────────────────────────────────
@@ -189,7 +203,8 @@ export async function googleStart(url, env) {
 }
 
 // Returns { redirection, cookies, email, role } if all is well, otherwise { refus }.
-// roleOf(env, email) gives the address's role, or null: by default, the issuer only.
+// roleOf(env, email) gives the address's role, or null: by default, the issuer only. The issuer's account must then
+// match EMETTEUR_GOOGLE_HD and EMETTEUR_GOOGLE_SUB, when they are set (issuerGoogleRefusal).
 export async function googleReturn(request, url, env, { authorize = async (e) => (isIssuer(env, e) ? 'emetteur' : null) } = {}) {
   const passage = await readSigned(cookie(request, PASSAGE), env.SESSION_SECRET);
   if (!passage) return { refus: 'passage expiré ou absent' };
@@ -213,6 +228,12 @@ export async function googleReturn(request, url, env, { authorize = async (e) =>
   if (!v.email || v.refus) return { refus: v.refus || 'refus' };
   const role = await authorize(v.email);
   if (!role) return { refus: 'adresse non autorisée', email: v.email };
+  if (role === 'emetteur') {
+    const cause = issuerGoogleRefusal(env, v);
+    if (cause) return { refus: `émetteur : ${cause}` };
+    // Until it is pinned, the account's sub goes to the Worker's log, for the operator to copy. Nothing else of the token.
+    if (v.sub && !issuerGoogleSubs(env).length) console.log(`connexion Google de l’émetteur, sub ${v.sub}\u202f: à épingler dans EMETTEUR_GOOGLE_SUB`);
+  }
   return {
     redirection: returnFor(role, passage.retour),
     cookies: [await openSession(v.email, 'google', env), put(PASSAGE, '', 0, '/suivi')],

@@ -45,6 +45,10 @@ head_sampling_rate = 1
 [vars]
 # The issuer's sign-in to the tracking page (src/sign-in.js): Google only. Several addresses: comma-separated.
 ACCES_AUTORISES = "issuer@example.org"
+# Optional, issuer only: the Google Workspace domain its ID token must carry (hd). Unset: any Google account of the address.
+# EMETTEUR_GOOGLE_HD = "example.org"
+# Optional, issuer only: the Google account IDs allowed (sub), comma-separated. Unset: each issuer sign-in logs its sub.
+# EMETTEUR_GOOGLE_SUB = "000000000000000000000"
 # Google OAuth client, callback on /suivi/retour. Secret: GOOGLE_CLIENT_SECRET.
 GOOGLE_CLIENT_ID = "000000000000-example.apps.googleusercontent.com"
 # Microsoft sign-in for clients (docs/2026-11-16-microsoft-sign-in.md): multi-tenant and personal-accounts application.
