@@ -142,7 +142,7 @@ const back = async (claims, vars = {}, authorize) => {
 };
 const clientRole = async (e) => (e === 'client@example.net' ? 'client' : null);
 check('émetteur : domaine exigé quand il est réglé', (await back({ hd: undefined }, { EMETTEUR_GOOGLE_HD: 'example.com' })).refus
-  && (await back({ hd: 'autre.com' }, { EMETTEUR_GOOGLE_HD: 'example.com' })).refus && !(await back({ hd: 'example.com' }, { EMETTEUR_GOOGLE_HD: 'example.com' })).refus);
+  && (await back({ hd: 'autre.example' }, { EMETTEUR_GOOGLE_HD: 'example.com' })).refus && !(await back({ hd: 'example.com' }, { EMETTEUR_GOOGLE_HD: 'example.com' })).refus);
 check('émetteur : sub épinglé', (await back({ sub: '333' }, { EMETTEUR_GOOGLE_SUB: '111,222' })).refus && !(await back({ sub: '222' }, { EMETTEUR_GOOGLE_SUB: '111,222' })).refus);
 check('émetteur : sans réglage, rien d’exigé', !(await back({ sub: '333', hd: undefined }, {})).refus);
 check('client : ni domaine ni sub exigés', !(await back({ email: 'client@example.net', hd: undefined }, { EMETTEUR_GOOGLE_HD: 'example.com' }, clientRole)).refus);
