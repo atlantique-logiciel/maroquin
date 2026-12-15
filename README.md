@@ -98,6 +98,7 @@ still written by hand. Issuing the quote in Indy and the email to the client are
 - `docs/2026-10-19-refusal.md`: refusal to sign.
 - `docs/2026-11-16-microsoft-sign-in.md`: Microsoft sign-in.
 - `docs/2026-12-11-documents-r2.md`: client documents in R2.
+- `docs/2026-12-15-acceptance.md`: acceptance noted by the issuer.
 
 ## Security
 
