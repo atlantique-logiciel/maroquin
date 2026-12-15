@@ -189,7 +189,7 @@ def discrepancies(pages, notifications, signing_server, since, t, expired=frozen
             'Maroquin : signature après l’accord',
             'Documenso a recueilli une signature ou un refus après l’accord noté : le maroquin l’ignore, la page reste acceptée.',
             after, '→ signature à garder : retirer l’accord noté, le maroquin range la signature et ses avis sous 15 minutes. '
-                   'Refus avec un accord maintenu : retirer l’accord, puis le noter de nouveau.')
+                   'Refus avec un accord maintenu : retirer l’accord, puis, l’avis du refus reçu, le noter de nouveau.')
     if notifications:
         output['maroquin/avis-epuises'] = (
             'Maroquin : avis jamais partis',

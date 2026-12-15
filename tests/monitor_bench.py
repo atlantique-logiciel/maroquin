@@ -80,7 +80,7 @@ check('alerte après l’accord : sujet et constat du design, action avec ses de
       subject == 'Maroquin\u202f: signature après l’accord'
       and finding == 'Documenso a recueilli une signature ou un refus après l’accord noté\u202f: le maroquin l’ignore, la page reste acceptée.'
       and action == '→ signature à garder\u202f: retirer l’accord noté, le maroquin range la signature et ses avis sous 15 minutes. '
-                    'Refus avec un accord maintenu\u202f: retirer l’accord, puis le noter de nouveau.'
+                    'Refus avec un accord maintenu\u202f: retirer l’accord, puis, l’avis du refus reçu, le noter de nouveau.'
       and lines == ['Léa Martin — marge : signé chez Documenso le 26/10/2026 à 8\xa0h\xa000, enveloppe envelope_leamarge0001, accord du 24/10/2026'],
       lines)
 
