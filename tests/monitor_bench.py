@@ -43,11 +43,12 @@ TWO_HOURS_AGO, TEN_MINUTES_AGO = '2026-10-26T07:00:00', '2026-10-26T08:50:00'
 SIGN = 'https://parapheur.example/sign/'
 
 
-def page(token, name, offer, accepted=None, status=None):
-    """A signer's page as the run's query returns it: statut, its signature or refusal in the database; accepte, the date
-    of its acceptance."""
+def page(token, name, offer, accepted=None, status=None, refused=None):
+    """A signer's or co-signer's page as the run's query returns it: statut, the document's signature or refusal in the
+    database; refuse_le, the page's own refusal while another signer can still sign; accepte, the date of the document's
+    acceptance."""
     return {'jeton': f'jeton{token}', 'nom': name, 'offre': offer, 'lien': SIGN + token, 'lien_securite': None, 'lien_bi': None,
-            'statut': status, 'accepte': accepted}
+            'refuse_le': refused, 'statut': status, 'accepte': accepted}
 
 
 def recipient(token, status='NOT_SIGNED', state='PENDING', signed_on=None, deleted=None):
@@ -76,8 +77,8 @@ out = run([LEA], recipient('leamarge0001', 'SIGNED', 'COMPLETED', TWO_HOURS_AGO)
 check('accepté puis signé dans Documenso : alerte à part', 'maroquin/apres-accord' in out and 'maroquin/signature-perdue' not in out, sorted(out))
 subject, finding, lines, action = out.get('maroquin/apres-accord', (None, None, None, None))
 check('alerte après l’accord : sujet, constat et action du design, une ligne datée par page',
-      subject == 'Maroquin : signature après l’accord'
-      and finding == 'Documenso a recueilli une signature ou un refus après l’accord noté : le maroquin l’ignore, la page reste acceptée.'
+      subject == 'Maroquin\u202f: signature après l’accord'
+      and finding == 'Documenso a recueilli une signature ou un refus après l’accord noté\u202f: le maroquin l’ignore, la page reste acceptée.'
       and action == '→ voir avec le client, puis retirer l’accord noté s’il le faut'
       and lines == ['Léa Martin — marge : signé chez Documenso le 26/10/2026 à 8\xa0h\xa000, enveloppe envelope_leamarge0001, accord du 24/10/2026'],
       lines)
@@ -111,11 +112,22 @@ out5 = run([page('annecrm00001', 'Anne Morel — CRM', 'crm', accepted='2026-10-
            recipient('annecrm00001', 'REJECTED', 'REJECTED', '2026-10-22T08:15:00'))
 check('refusé puis accepté : le refus connu de la base, aucun écart', not out5, sorted(out5))
 
-# 6. main alerts, then restores, the keys of KEYS only
-check('clé de la veille : maroquin/apres-accord alertée puis rétablie comme les autres', 'maroquin/apres-accord' in m.KEYS
-      and set().union(out, out2, witness, out3, out4, out5) <= set(m.KEYS), m.KEYS)
+# 6. One of several signers declines while another can still sign: the Worker writes the refusal on their page (refuse_le)
+# and no row for the document. Neither a lost signature nor a dead link (A1); nor, once an acceptance is noted afterwards,
+# a signature after the acceptance (A2). The same pages without their refusal: the two alerts, as a witness.
+HUGO = page('hugoclot0001', 'Hugo Bernard — clôture', 'cloture', refused='2026-10-25T07:00:00.000Z')
+CLAIRE = page('clairebi0001', 'Claire Durand — BI', 'bi', refused='2026-10-24T16:00:00.000Z')
+declined = (recipient('hugoclot0001', 'REJECTED', 'REJECTED', TWO_HOURS_AGO), recipient('clairebi0001', 'REJECTED', 'REJECTED', deleted='2026-10-25T10:00:00'))
+out6 = run([HUGO, CLAIRE], *declined)
+check('refus d’un signataire, un autre peut encore signer : ni signature perdue ni lien mort', not out6, sorted(out6))
+out6b = run([{**HUGO, 'accepte': '2026-10-26'}, {**CLAIRE, 'accepte': '2026-10-26'}], *declined)
+check('refus d’un signataire, puis accord noté : aucune alerte après l’accord', not out6b, sorted(out6b))
+witness6 = run([{**HUGO, 'refuse_le': None}, {**CLAIRE, 'refuse_le': None}], *declined)
+check('les mêmes pages sans leur refus : signature perdue et lien mort, témoin', sorted(witness6) == ['maroquin/lien-mort', 'maroquin/signature-perdue'],
+      sorted(witness6))
 
-# 7. The run's own query, on schema.sql: the acceptance read on the signer's page; a reader's page left out
+# 7. The run's own query, on schema.sql: the signers' and the co-signers' pages, never a reader's; the document's signature
+# and acceptance read on the signer's page, as in the Worker; the page's own refusal on itself
 db = sqlite3.connect(':memory:')
 db.row_factory = sqlite3.Row
 db.executescript(SCHEMA.read_text())
@@ -125,23 +137,56 @@ def insert(table, **c):
     db.execute(f"INSERT INTO {table} ({', '.join(c)}) VALUES ({', '.join('?' for _ in c)})", list(c.values()))
 
 
-CREATED = '2026-10-12T09:00:00Z'
-insert('destinataire', jeton='jetonleamarge0000001', nom='Léa Martin — marge', offre='marge', cree_le=CREATED, lien=SIGN + 'leamarge0001',
-       enveloppe='envelope_leamarge0001')
-insert('destinataire', jeton='jetonyannmarge000001', nom='Yann Gris — marge', offre='marge', cree_le=CREATED, enveloppe='envelope_leamarge0001',
-       page_signataire='jetonleamarge0000001')
-insert('destinataire', jeton='jetonannecrm00000001', nom='Anne Morel — CRM', offre='crm', cree_le=CREATED, lien=SIGN + 'annecrm00001')
-insert('destinataire', jeton='jetonpaulplan0000001', nom='Paul Martin — planning', offre='planning', cree_le=CREATED, lien=SIGN + 'paulplan0001')
+def add(jeton, name, offer, token=None, **c):
+    insert('destinataire', jeton=jeton, nom=name, offre=offer, cree_le='2026-10-12T09:00:00Z', lien=SIGN + token if token else None, **c)
+
+
+# 209902-23, accepted on 24/10: Léa signs, then Olivier, the co-signer, declines, both in Documenso; Yann reads
+add('jetonleamarge0000001', 'Léa Martin — marge', 'marge', 'leamarge0001')
+add('jetonyannmarge000001', 'Yann Gris — marge', 'marge', page_signataire='jetonleamarge0000001')
+add('jetonolivmarge000001', 'Olivier Petit — marge', 'marge', 'olivmarge001', page_signataire='jetonleamarge0000001', cosigne=1)
+# 209902-22, declined in Documenso, then accepted over the refusal
+add('jetonannecrm00000001', 'Anne Morel — CRM', 'crm', 'annecrm00001')
 insert('signature', jeton='jetonannecrm00000001', statut='refuse', a='2026-10-22T08:15:00.000Z', enveloppe='envelope_annecrm00001')
-for jeton, a in (('jetonleamarge0000001', '2026-10-24'), ('jetonannecrm00000001', '2026-10-23')):
-    insert('acceptation', jeton=jeton, a=a, moyen='note', origine='reunion', version=1, enregistre_le='2026-10-24T15:00:00Z')
+# 209902-21, pending: Rémi, the co-signer, signed in Documenso, the webhook and the catch-up lost
+add('jetonpaulplan0000001', 'Paul Martin — planning', 'planning', 'paulplan0001')
+add('jetonremiplan0000001', 'Rémi Blanc — planning', 'planning', 'remiplan0001', page_signataire='jetonpaulplan0000001', cosigne=1)
+# 209903-32, signed by Marc, the co-signer: the signature stored on the document, the signer's page
+add('jetonsararegi0000001', 'Sara Lefèvre — registre', 'registre', 'sararegi0001')
+add('jetonmarcregi0000001', 'Marc Dupont — registre', 'registre', 'marcregi0001', page_signataire='jetonsararegi0000001', cosigne=1)
+insert('signature', jeton='jetonsararegi0000001', statut='signe', a='2026-10-26T07:00:00.000Z', enveloppe='envelope_marcregi0001',
+       par='jetonmarcregi0000001')
+# 209901-12, A1: Lou declines, Nina, the co-signer, can still sign
+add('jetonloufabrebi00001', 'Lou Fabre — BI', 'bi', 'loufabre0001', refuse_le='2026-10-26T07:00:00.000Z')
+add('jetonninarouxbi00001', 'Nina Roux — BI', 'bi', 'ninaroux0001', page_signataire='jetonloufabrebi00001', cosigne=1)
+# 209902-24, A2: Hugo declines, Claire, the co-signer, can still sign; then the acceptance noted
+add('jetonhugoclot0000001', 'Hugo Bernard — clôture', 'cloture', 'hugoclot0001', refuse_le='2026-10-25T07:00:00.000Z')
+add('jetonclaireclot00001', 'Claire Durand — clôture', 'cloture', 'claireclo001', page_signataire='jetonhugoclot0000001', cosigne=1)
+for jeton, a in (('jetonleamarge0000001', '2026-10-24'), ('jetonannecrm00000001', '2026-10-23'), ('jetonhugoclot0000001', '2026-10-26')):
+    insert('acceptation', jeton=jeton, a=a, moyen='note', origine='reunion', version=1, enregistre_le=f'{a}T15:00:00Z')
 rows = [dict(r) for r in db.execute(m.PAGES_SQL)]
-out7 = run(rows, recipient('leamarge0001', 'SIGNED', 'COMPLETED', TWO_HOURS_AGO), recipient('annecrm00001', 'REJECTED', 'REJECTED', '2026-10-22T08:15:00'),
-           recipient('paulplan0001', 'SIGNED', 'COMPLETED', TWO_HOURS_AGO))
-check('requête de la veille : l’accord lu sur la page du signataire, alerte à part',
-      {r['jeton']: r.get('accepte') for r in rows} == {'jetonleamarge0000001': '2026-10-24', 'jetonannecrm00000001': '2026-10-23', 'jetonpaulplan0000001': None}
-      and names(out7, 'maroquin/apres-accord') == ['Léa Martin — marge'] and names(out7, 'maroquin/signature-perdue') == ['Paul Martin — planning']
-      and sorted(out7) == ['maroquin/apres-accord', 'maroquin/signature-perdue'], {k: v[2] for k, v in out7.items()})
+out7 = run(rows, recipient('leamarge0001', 'SIGNED', 'COMPLETED', TWO_HOURS_AGO), recipient('olivmarge001', 'REJECTED', 'REJECTED', TEN_MINUTES_AGO),
+           recipient('annecrm00001', 'REJECTED', 'REJECTED', '2026-10-22T08:15:00'), recipient('paulplan0001'),
+           recipient('remiplan0001', 'SIGNED', 'COMPLETED', TWO_HOURS_AGO), recipient('sararegi0001'),
+           recipient('marcregi0001', 'SIGNED', 'COMPLETED', TWO_HOURS_AGO), recipient('loufabre0001', 'REJECTED', 'REJECTED', TWO_HOURS_AGO),
+           recipient('ninaroux0001'), recipient('hugoclot0001', 'REJECTED', 'REJECTED', TWO_HOURS_AGO), recipient('claireclo001'))
+seen = {r['jeton']: (r.get('accepte'), r.get('statut'), r.get('refuse_le')) for r in rows}
+check('requête de la veille : signataires et seconds signataires, jamais un lecteur ; accord et signature du document, refus de la page', seen == {
+      'jetonleamarge0000001': ('2026-10-24', None, None), 'jetonolivmarge000001': ('2026-10-24', None, None),
+      'jetonannecrm00000001': ('2026-10-23', 'refuse', None),
+      'jetonpaulplan0000001': (None, None, None), 'jetonremiplan0000001': (None, None, None),
+      'jetonsararegi0000001': (None, 'signe', None), 'jetonmarcregi0000001': (None, 'signe', None),
+      'jetonloufabrebi00001': (None, None, '2026-10-26T07:00:00.000Z'), 'jetonninarouxbi00001': (None, None, None),
+      'jetonhugoclot0000001': ('2026-10-26', None, '2026-10-25T07:00:00.000Z'), 'jetonclaireclot00001': ('2026-10-26', None, None)}, seen)
+check('second signataire après l’accord : alerte à part, comme le signataire',
+      sorted(names(out7, 'maroquin/apres-accord')) == ['Léa Martin — marge', 'Olivier Petit — marge'], {k: v[2] for k, v in out7.items()})
+check('requête de la veille : signature perdue d’un second signataire ; document signé par lui, refus d’un signataire, accord sur un refus, rien',
+      names(out7, 'maroquin/signature-perdue') == ['Rémi Blanc — planning'] and sorted(out7) == ['maroquin/apres-accord', 'maroquin/signature-perdue'],
+      {k: v[2] for k, v in out7.items()})
+
+# 8. main alerts, then restores, the keys of KEYS only
+check('clé de la veille : maroquin/apres-accord alertée puis rétablie comme les autres', 'maroquin/apres-accord' in m.KEYS
+      and set().union(out, out2, witness, out3, out4, out5, out6, out6b, witness6, out7) <= set(m.KEYS), m.KEYS)
 
 print(f'{failures} échec(s)' if failures else 'tous les cas passent')
 sys.exit(1 if failures else 0)

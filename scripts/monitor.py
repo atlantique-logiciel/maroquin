@@ -5,12 +5,13 @@ Started by maroquin-veille.timer, every day at 07:40. Read-only everywhere: the 
 server's database, over SSH, in a read-only transaction. Five discrepancies, each with its own alert episode
 (~/bin/alerte: an email to the issuer, one thread per episode, nothing more while it stays open, ✅ at the first
 clean run):
-- maroquin/signature-perdue: a signer signed or declined in Documenso more than an hour ago, and their page has
-  no `signature` row: webhook lost, and the 15-minute catch-up down;
+- maroquin/signature-perdue: a signer or a co-signer signed or declined in Documenso more than an hour ago, with
+  neither a `signature` row for the document nor a refusal on their page (`refuse_le`): webhook lost, and the
+  15-minute catch-up down;
 - maroquin/lien-mort: the page of a document still to be signed leads to an envelope that is missing or deleted;
 - maroquin/apres-accord: a quote accepted in Maroquin (table `acceptation`) is signed, declined or closed in Documenso,
-  with no `signature` row: the Worker ignores Documenso after an acceptance, the page stays accepted. An accepted page
-  never counts in the two discrepancies above;
+  on the signer's page or a co-signer's, with nothing in the database: the Worker ignores Documenso after an
+  acceptance, the page stays accepted. An accepted page never counts in the two discrepancies above;
 - maroquin/avis-epuises: a notification failed five times, it will no longer be sent;
 - maroquin/webhook: the team's webhook is disabled, targets an address other than Maroquin, or calls have
   failed since the previous run.
@@ -65,11 +66,13 @@ SELECT json_build_object(
 COMMIT;
 '''
 
-# The signers' pages, with their signature or refusal in the database and their acceptance (2026-12-15), both carried by
-# the signer's page for the whole document. Also run by tests/monitor_bench.py, on schema.sql.
-PAGES_SQL = ('SELECT d.jeton, d.nom, d.offre, d.lien, d.lien_securite, d.lien_bi, s.statut, x.a AS accepte FROM destinataire d '
-             'LEFT JOIN signature s ON s.jeton = d.jeton LEFT JOIN acceptation x ON x.jeton = d.jeton '
-             'WHERE d.page_signataire IS NULL AND d.retire_le IS NULL')
+# The signer's and the co-signers' pages, never a reader's, as in the Worker's 15-minute catch-up. The document's signature
+# or refusal and its acceptance (2026-12-15) are read on the signer's page, as in the Worker; the page's own refusal while
+# another signer can still sign (refuse_le), on itself. Also run by tests/monitor_bench.py, on schema.sql.
+PAGES_SQL = ('SELECT d.jeton, d.nom, d.offre, d.lien, d.lien_securite, d.lien_bi, d.refuse_le, s.statut, x.a AS accepte '
+             'FROM destinataire d LEFT JOIN signature s ON s.jeton = COALESCE(d.page_signataire, d.jeton) '
+             'LEFT JOIN acceptation x ON x.jeton = COALESCE(d.page_signataire, d.jeton) '
+             'WHERE (d.page_signataire IS NULL OR d.cosigne = 1) AND d.retire_le IS NULL')
 
 
 def now():
@@ -141,7 +144,9 @@ def discrepancies(pages, notifications, signing_server, since, t, expired=frozen
         link = p.get('lien') or (p.get('lien_securite') if p.get('offre') == 'securite' else
                                  p.get('lien_bi') if p.get('offre') == 'bi' else None)
         token = token_from_link(link)
-        if not token or p.get('statut'):
+        # Recorded in the database: the document's signature or refusal, or the page's own refusal while another signer
+        # can still sign. Neither lost nor dead.
+        if not token or p.get('statut') or p.get('refuse_le'):
             continue
         name = p.get('nom') or '?'
         r = by_token.get(token)
