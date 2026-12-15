@@ -125,6 +125,8 @@ check('avis à l’émetteur : signé par Olivier', newOnes.some((x) => x.recipi
 check('remerciement : à Olivier', newOnes.some((x) => x.recipients.to[0].email === 'olivier@example.com'));
 h = await text(await call('/o/jetoncosigneprinc001', { cookie: (await openSession('hugo@example.com', 'code', env)).split(';')[0] }));
 check('page de Hugo : signé par Olivier, plus de lien', h.includes('par Olivier Petit') && !h.includes(`href="${SIGN_URL}principal0001"`));
+check('page de Hugo, document signé : les deux noms, plus « une seule signature suffit »', h.includes(`Signataires${F}: Hugo Bernard`)
+  && !h.includes('Une seule signature suffit'), h.match(/Signataires[^<]*(<br><span class="petit">[^<]*)?/)?.[0]);
 // One signature too many, on the other envelope: ignored
 documenso.set('envelope_principal001', { status: 'COMPLETED', recipients: [signer('hugo@example.com', 'principal0001', 'SIGNED')] });
 await webhook('envelope_principal001');

@@ -221,6 +221,10 @@ ${content}
     const signer = signedBy || displayName(d.cosigne ? d.nom : d.signataire_nom || d.nom);
     const jobTitle = signedBy ? (d.signe_par && d.signe_par !== d.page_signataire ? signers.find((x) => x.nom === signedBy)?.fonction || null : d.signataire_fonction || null)
       : (d.cosigne ? d.fonction : d.signataire_fonction) || null;
+    // Accepted quote: the acceptance is noted on the signer's page, so the client's box names the signer, as on a reader's
+    // page, even on a co-signer's page, where their own name would read as their own yes.
+    const boxSigner = acceptedOn ? displayName(d.signataire_nom || d.nom) : signer;
+    const boxJobTitle = acceptedOn ? d.signataire_fonction || null : jobTitle;
     // Signed offer: the sealed quote and annex replace the original PDFs. They are served by the client area,
     // after sign-in, because the attached certificate gives the signer's IP address and device.
     const signed = (n) => `/espace/pdf/${d.jeton}/${n}`;
@@ -242,11 +246,12 @@ ${content}
       `<li>${P.offer.replacedHtml(`<a href="/o/${esc(d.jeton)}/version-${v.version}.pdf" target="_blank" rel="noopener" data-mesure="version:${offer}">${P.doc.version(v.version, esc(v.emis))}</a>`)}</li>`).join('')}</ul>`;
 
     // Explicit roles (2026-10-01): the signer, then the readers, names only; "(vous)" (you) marks the person the
-    // page is addressed to, except in the issuer's preview.
+    // page is addressed to, except in the issuer's preview. "Une seule signature suffit." (One signature is enough) only
+    // while the document awaits one: never once accepted or signed.
     const you = P.common.you;
     const oneSigner = (x) => `${esc(x.nom)}${x.fonction ? `, ${esc(ABBREVIATIONS[x.fonction] || x.fonction)}` : ''}${x.moi && !preview ? you : ''}`;
     const rolesLine = (several
-      ? `<br>${P.labels.signers} ${signers.map(oneSigner).join(', ')}<br><span class="petit">${P.offer.oneSignature}</span>`
+      ? `<br>${P.labels.signers} ${signers.map(oneSigner).join(', ')}${!acceptedOn && !signedOn ? `<br><span class="petit">${P.offer.oneSignature}</span>` : ''}`
       : `<br>${P.labels.signer} ${esc(signer)}${jobTitle ? `, ${esc(ABBREVIATIONS[jobTitle] || jobTitle)}` : ''}${!readOnly && !preview ? you : ''}`)
       + `<span class="lecteurs"${copy.length ? '' : ' hidden'}><br>${P.labels.readers} <span class="lecteurs-noms">${copy.map((l) => `${esc(l.nom)}${l.moi && !preview ? you : ''}`).join(', ')}</span></span>`
       + (canInvite ? `<br><button type="button" class="lien inviter-ouvrir">${esc(X.invitation.title)}</button>` : '');
@@ -302,7 +307,7 @@ ${s.html}${s.classe === 'resume' && versionMention(o) ? `\n<p class="version">${
       <div class="cadre-sig"><strong>${esc(o.parties.client.titre)}</strong><p>${esc(signer)}${jobTitle ? `, ${esc(jobTitle)}` : ''}${o.parties.client.lignes.map((l) => `<br>${esc(l)}`).join('')}</p>
         ${clientZone}</div>`
       : `<div class="cadre-sig"><strong>${P.offer.forIssuer}</strong><p>${P.offer.issuerSignature(esc(o.emis))}</p>${signature ? `<img src="${esc(signature)}" alt="${P.offer.issuerSignatureAlt}">` : ''}</div>
-      <div class="cadre-sig"><strong>${forClient}</strong><p>${esc(signer)}${jobTitle ? `, ${esc(jobTitle)}` : ''}</p>
+      <div class="cadre-sig"><strong>${forClient}</strong><p>${esc(boxSigner)}${boxJobTitle ? `, ${esc(boxJobTitle)}` : ''}</p>
         ${clientZone}</div>`;
     // Declined or expired document: nothing left to sign, nor to download signed. The notes on the signature give way to
     // an address to write to, to resume (review of 2026-10-19). Accepted: no note at all.

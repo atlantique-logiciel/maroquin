@@ -179,10 +179,12 @@ check('conservation : effacé cinq ans après l’accord, ligne d’accord compr
 // agreement, a quote signed in Documenso, one declined in Documenso, and two for the length of the note.
 const F = ' ', N = ' ';
 const MARGE = 'jetonmargesignat0001', CRM = 'jetoncrmrefuse000001';
-page(MARGE, 'Léa Martin — marge', 'marge', { lien: 'https://parapheur.example/sign/margetoken01', pdf: '/f/x/Devis-209902-23.pdf', email: 'lea@example.com' });
+page(MARGE, 'Léa Martin — marge', 'marge', { lien: 'https://parapheur.example/sign/margetoken01', pdf: '/f/x/Devis-209902-23.pdf', email: 'lea@example.com',
+  fonction: 'Directrice financière' });
 page('jetonmargelecteur001', 'Yann Gris — marge', 'marge', { pdf: '/f/x/Devis-209902-23.pdf', email: 'yann@example.com', page_signataire: MARGE });
 page('jetonmargecosign0001', 'Olivier Petit — marge', 'marge',
-  { lien: 'https://parapheur.example/sign/margetoken02', pdf: '/f/x/Devis-209902-23.pdf', email: 'olivier@example.com', page_signataire: MARGE, cosigne: 1 });
+  { lien: 'https://parapheur.example/sign/margetoken02', pdf: '/f/x/Devis-209902-23.pdf', email: 'olivier@example.com', page_signataire: MARGE, cosigne: 1,
+    fonction: 'Responsable des achats' });
 page('jetonaccordnda000001', 'Paul Exemple — confidentialité', 'confidentialite',
   { lien: 'https://parapheur.example/sign/ndatoken0001', pdf: '/f/x/Accord-confidentialite-Atelier-Exemple.pdf', email: 'paul@example.com' });
 page('jetoncloturesigne001', 'Marc Dupont — clôture', 'cloture', { pdf: '/f/x/Devis-209902-24.pdf', email: 'marc@example.com' });
@@ -201,6 +203,8 @@ const issuerPost = (path, fields, { cookie = ckIssuer, origin = ORIGIN } = {}) =
 const noteOn = (pageToken, fields, options) => issuerPost(`/suivi/${pageToken}/acceptation`, fields, options);
 const withdrawOn = (pageToken, fields, options) => issuerPost(`/suivi/${pageToken}/acceptation/retirer`, fields, options);
 const YES = { a: '2026-10-24', origine: 'reunion' };
+// The client's box of a quote: the last signature box of its page.
+const clientBox = (h) => h.split('<div class="cadre-sig">').pop().split('</div>')[0];
 
 // 8a. The form, on the signer's detail page only: the current version without a choice, the date between the first issue
 // and today, today by default
@@ -210,6 +214,10 @@ check('fiche : formulaire « Noter l’accord », version en cours, dates borné
 check('fiche : aujourd’hui par défaut, quatre origines, note facultative, effet annoncé', form.includes('value="2026-10-25"')
   && ['reunion', 'email', 'bon_de_commande', 'autre'].every((k) => form.includes(`<option value="${k}"`)) && form.includes('name="note"')
   && form.includes('>Noter l’accord</button>') && form.includes(`La page du client affichera «${F}Devis accepté${F}», sans e-mail à personne. Les relances s’arrêtent.`));
+const cosignerBefore = await read('/o/jetonmargecosign0001');
+check('second signataire, avant l’accord : son nom dans le cadre, « Une seule signature suffit. », témoin',
+  clientBox(cosignerBefore).includes('<p>Olivier Petit, Responsable des achats</p>') && cosignerBefore.includes('Une seule signature suffit.'),
+  clientBox(cosignerBefore));
 const readerDetail = await read('/suivi/jetonmargelecteur001', { cookie: ckIssuer });
 const cosignerDetail = await read('/suivi/jetonmargecosign0001', { cookie: ckIssuer });
 check('fiche : ni le lecteur ni le second signataire n’ont le formulaire', !readerDetail.includes('/acceptation"') && !cosignerDetail.includes('/acceptation"')
@@ -271,6 +279,12 @@ check('noter : accord enregistré, page acceptée, aucun e-mail', recorded.statu
 const cosignerPage = await read('/o/jetonmargecosign0001');
 check('second signataire : l’accord noté sur la page du signataire, plus rien à signer', cosignerPage.includes('Accord du 24/10/2026.')
   && !cosignerPage.includes('Signer ici') && status(cosignerPage) === 'Accepté', status(cosignerPage));
+const readerPage = await read('/o/jetonmargelecteur001');
+check('cadre du client, devis accepté : la signataire et sa fonction sur chaque page, jamais le second signataire',
+  [clientPage, cosignerPage, readerPage].every((h) => clientBox(h).includes('<p>Léa Martin, Directrice financière</p>')
+    && clientBox(h).includes('Accord du 24/10/2026.') && !clientBox(h).includes('Olivier')), clientBox(cosignerPage));
+check('devis accepté : plus de « Une seule signature suffit »', [clientPage, cosignerPage].every((h) => !h.includes('Une seule signature suffit'))
+  && cosignerPage.includes('Olivier Petit, Responsable des achats (vous)'), cosignerPage.match(/Signataires[^<]*/)?.[0]);
 const again = await tryNote({ a: '2026-10-25', origine: 'email' });
 check('noter : un seul accord par document, le premier gardé', again.endsWith('erreur=acceptation-etat') && rowOf(MARGE)?.a === '2026-10-24'
   && rowOf(MARGE)?.origine === 'reunion', again);
