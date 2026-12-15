@@ -4,6 +4,7 @@
 import { OFFERS, SECTIONS, FILES, SIGNATURE, TITLES, CLIENT, offerOf, isAgreement, isExpired, displayTitle, versionOf } from './content.js';
 import { esc } from './escape.js';
 import { clientKey, logoOf } from './clients.js';
+import { ORIGINS, NOTE_MAX, firstIssue, todayParis } from './acceptance.js';
 
 // Signing link and PDF of a page: generic columns, or those of the first two quotes (securite, bi).
 export const linkOf = (d) => d.lien || (d.offre === 'securite' ? d.lien_securite : d.offre === 'bi' ? d.lien_bi : null) || null;
@@ -29,6 +30,8 @@ export const sectionsOf = (offer) => SECTIONS.filter((s) => !s.annexe && (offer 
 // ─── Reading measurements: same layout, same sheet ──────────────────────────
 // "28/09/2026": numeric, the same in every language. The other dates, times and durations are in T.pages.dates.
 const DATE_DAY = (iso) => new Intl.DateTimeFormat('fr-FR', { timeZone: 'Europe/Paris', day: '2-digit', month: '2-digit', year: 'numeric' }).format(new Date(iso));
+// "28/09": a day without its year, in the tracking table, for a date without a time (an acceptance).
+const DAY_MONTH = (iso) => new Intl.DateTimeFormat('fr-FR', { timeZone: 'Europe/Paris', day: '2-digit', month: '2-digit' }).format(new Date(iso));
 
 // Openings less than two minutes apart count as one, so that each reload is not counted.
 export function groupVisits(visits, gap = 120_000) {
@@ -420,6 +423,37 @@ ${preview ? '' : dialog(agreement)}${link ? signaturePanel(link, o, offer) : iss
     return `<h2>${P.common.signature}</h2>\n<p>${esc(state)}</p>\n${s?.statut === 'refuse' && s.motif ? `<p>${P.measurements.reason(esc(s.motif))}</p>\n` : ''}`;
   }
 
+  // Origin of a noted acceptance, in the page's language; null for an unknown code.
+  const originOf = (code) => (ORIGINS.includes(code) ? P.acceptance.origins[code] : null);
+  // "version 2 du 24/11/2026": version n of a quote and its date, the current one or a replaced one.
+  const versionLine = (o, n) => P.acceptance.versionOf(n, esc((n === (o.version || 1) ? versionOf(o)?.date
+    : (o.versions || []).find((v) => v.version === n)?.emis) || o.emis));
+
+  // Tracking detail page, after the signature (2026-12-15): the acceptance noted by the issuer, its origin, version and
+  // note, and its withdrawal from the signer's page; otherwise, on a page that can take one (canNote, src/acceptance.js),
+  // the form. The version is the current one, without a choice; the date of the yes goes from the first issue to today,
+  // Paris time, today by default.
+  function acceptanceBlock(m, o, pageToken, canNote, now) {
+    const x = isAgreement(o) ? null : m.acceptation;
+    const title = `<h2>${P.acceptance.title}</h2>\n`;
+    if (x?.moyen === 'note') {
+      return `${title}<p>${P.acceptance.notedOn(esc(DATE_DAY(x.a)), esc(originOf(x.origine) || ''))}</p>\n`
+        + `<dl class="resume-mesures"><div><dt>${P.acceptance.version}</dt><dd>${versionLine(o, x.version)}</dd></div>`
+        + `${x.note ? `<div><dt>${P.acceptance.noteLabel}</dt><dd>${esc(x.note)}</dd></div>` : ''}</dl>\n`
+        + (m.signataire ? `<form method="post" action="/suivi/${esc(pageToken)}/acceptation/retirer" class="retour"><input type="hidden" name="etape" value="confirmer"><button type="submit" class="danger">${P.acceptance.withdraw}</button></form>\n` : '');
+    }
+    if (x || !canNote) return '';
+    const today = todayParis(now);
+    return `${title}<form method="post" action="/suivi/${esc(pageToken)}/acceptation" class="formulaire noter-accord">`
+      + `<dl class="resume-mesures"><div><dt>${P.acceptance.version}</dt><dd>${versionLine(o, o.version || 1)}</dd></div></dl>`
+      + `<label for="a-date">${P.acceptance.date}</label><div class="ligne"><input id="a-date" name="a" type="date" min="${esc(firstIssue(o) || '')}" max="${today}" value="${today}" required></div>`
+      + `<label for="a-origine">${P.acceptance.origin}</label><div class="ligne"><select id="a-origine" name="origine" required>`
+      + ORIGINS.map((k) => `<option value="${k}">${esc(originOf(k))}</option>`).join('') + '</select></div>'
+      + `<label for="a-note">${P.acceptance.noteLabel}</label><div class="ligne"><input id="a-note" name="note" type="text" maxlength="${NOTE_MAX}" autocomplete="off" placeholder="${P.acceptance.noteOptional}">`
+      + `<button type="submit" class="bouton">${P.acceptance.note}</button></div></form>\n`
+      + `<p class="petit">${P.acceptance.effect}</p>\n`;
+  }
+
   // Tracking detail page: for a signer's page, their readers and adding a reader; for a reader's page, their signer,
   // withdrawal and restoring. An address is shown as a link, on the name (2026-10-19).
   function pagesBlock(pageToken, { signer, readers = [], cosigners = [], canInvite = false, me = {}, access = false, notify = null, remind = null }) {
@@ -473,6 +507,21 @@ ${preview ? '' : dialog(agreement)}${link ? signaturePanel(link, o, offer) : iss
 <div class="cadre seul"><main>${sheet}</main></div>`);
   }
 
+  // Confirmation of the withdrawal of a noted acceptance, before acting, on the model of a reader's: the acceptance, the
+  // effect, the button; "Annuler" (Cancel) goes back to the detail page. on: the date of the yes.
+  function renderAcceptanceWithdrawal({ pageToken, name, on }) {
+    const who = shortName(name);
+    const sheet = `
+<article class="feuille">
+  <div class="refs"><div><span class="k">${P.common.tracking}</span><h1>${P.acceptance.withdraw}</h1></div></div>
+  <p>${P.offer.acceptedNoted(esc(DATE_DAY(on)))}</p>
+  <p>${P.acceptance.withdrawEffect}</p>
+  <form method="post" action="/suivi/${esc(pageToken)}/acceptation/retirer" class="retour"><input type="hidden" name="etape" value="retirer"><button type="submit" class="danger">${P.acceptance.withdraw}</button><a class="btn-clair" href="/suivi/${esc(pageToken)}">${P.common.cancel}</a></form>
+</article>`;
+    return page(P.acceptance.withdraw, `${toolbar({ trail: [ISSUER_ROOT, { libelle: who, href: `/suivi/${pageToken}` }, { libelle: P.withdrawal.crumb }] })}
+<div class="cadre seul"><main>${sheet}</main></div>`);
+  }
+
   // Reminders for a quote, by the issuer (worker.js, remindClient): the record of each one, then the issuer's note and the
   // preview, as long as the quote awaits its signature. At most one per week, never at night.
   function remindBlock(pageToken, r) {
@@ -522,13 +571,14 @@ ${preview ? '' : dialog(agreement)}${link ? signaturePanel(link, o, offer) : iss
   // lecteur: the measurements page the reader sees. Otherwise, the tracking detail page (review of 2026-10-19): the
   // document as title, the person below, then "Signature", "Mesures de lecture" (Reading measurements), "Lecteurs"
   // (Readers), "Prévenir" (Notify), "Réglages" (Settings). note: a status line at the top, after adding a reader; erreur:
-  // the refusal of that addition.
-  function renderMeasurements(m, { reader, pageToken, name, preview = false, pages = null, now = new Date(), note = null, error = null }) {
+  // the refusal of that addition, or of an acceptance. canNote: the issuer can note an acceptance on this page
+  // (src/acceptance.js), which shows its form under "Accord" (Acceptance).
+  function renderMeasurements(m, { reader, pageToken, name, preview = false, pages = null, now = new Date(), note = null, error = null, canNote = false }) {
     const o = OFFERS[m.offre || 'securite'];
     const agreement = isAgreement(o);
-    // Quote accepted outside the signature (2026-12-15): first of the states, a date without a time.
+    // Quote accepted outside the signature (2026-12-15): first of the states, a date without a time. Never expired after it.
     const acceptedOn = agreement ? null : m.acceptation?.a || null;
-    const expired = !m.signature && isExpired(o, now);
+    const expired = !acceptedOn && !m.signature && isExpired(o, now);
     let content;
     if (!m.visites.length) {
       content = `<p class="vide">${esc(X.reading.empty)}</p>`;
@@ -590,7 +640,7 @@ ${clicks}`;
     const sheet = `
 <article class="feuille">
   ${head}
-  ${reader ? content : `${signatureBlock(m, o, expired)}<h2>${esc(X.reading.title)}</h2>\n${content}${pages ? pagesBlock(pageToken, pages) : ''}`}${actions}
+  ${reader ? content : `${signatureBlock(m, o, expired)}${acceptanceBlock(m, o, pageToken, canNote, now)}<h2>${esc(X.reading.title)}</h2>\n${content}${pages ? pagesBlock(pageToken, pages) : ''}`}${actions}
 </article>`;
     // Breadcrumb of the detail page: the document then the person, never the page's internal name ("First Last — quote theme").
     const trail = reader
@@ -612,7 +662,8 @@ ${clicks}`;
   // Filters, since 2026-11-30: text, client, signature status, readers,
   // through public/filtre.js, in the browser. Each row carries its keys; the bar is rendered hidden and the script shows it,
   // without script the list stays whole. The pages of the same document share their background: every other document banded.
-  const TRACKING_STATES = [['a-signer', P.tracking.states.toSign], ['attente', P.tracking.states.pending], ['signe', P.tracking.states.signed], ['refuse', P.tracking.states.declined], ['echu', P.tracking.states.expired]];
+  const TRACKING_STATES = [['a-signer', P.tracking.states.toSign], ['attente', P.tracking.states.pending], ['signe', P.tracking.states.signed],
+    ['accepte', P.tracking.states.accepted], ['refuse', P.tracking.states.declined], ['echu', P.tracking.states.expired]];
   const TRACKING_ROLES = { signataire: P.roles.signer, cosignataire: P.roles.coSigner, lecteur: P.roles.reader };
   function renderTracking(rows, { identity = null, now = new Date() } = {}) {
     const date = (x) => esc(P.dates.short(new Date(x)));
@@ -631,11 +682,16 @@ ${clicks}`;
         const toSign = isAgreement(o) && !l.page_signataire && !l.retire_le && l.enveloppe && !l.emetteur_signe_le;
         // Only the signature known to Documenso: a measured click on the page is posted from the browser, so a reader
         // could set a false check mark (review of 2026-10-19). The 15-minute task catches up on a lost webhook.
-        const declined = l.signature_statut === 'refuse' || (!l.signature_statut && Boolean(l.refuse_le));
+        // Quote accepted outside the signature (2026-12-15), read on the group: it wins over a refusal and over expiry, as on
+        // the client's pages; its origin goes under the check mark, like the reason of a refusal.
+        const acceptedOn = isAgreement(o) ? null : l.acceptation_a || null;
+        const declined = !acceptedOn && (l.signature_statut === 'refuse' || (!l.signature_statut && Boolean(l.refuse_le)));
         const reader = Boolean(l.page_signataire) && !l.cosigne;
         const signedOn = l.signature_statut === 'signe' ? l.signature_a : null;
-        const expired = !signedOn && !declined && isExpired(o, now);
+        const expired = !acceptedOn && !signedOn && !declined && isExpired(o, now);
+        const origin = acceptedOn ? originOf(l.acceptation_origine) : null;
         const signature = toSign ? `<a href="/o/${pageToken}#signer">${P.states.toSignByYou}</a>`
+          : acceptedOn ? checkmark(P.tracking.acceptedOn(DAY_MONTH(acceptedOn))) + (origin ? `<span class="sous motif">${esc(origin)}</span>` : '')
           : signedOn ? checkmark(P.tracking.signedOn(P.dates.short(new Date(signedOn))))
           : declined ? `<span title="${P.tracking.declinedOn(date(l.signature_a || l.refuse_le))}${(l.signature_motif || l.refus_motif) ? ` · ${P.measurements.reason(esc(l.signature_motif || l.refus_motif))}` : ''}">${P.tracking.declined}</span>`
             // Reason in plain text under "refusé" (declined), readable on touch screens (review of 2026-10-19); in full on
@@ -643,7 +699,8 @@ ${clicks}`;
             + ((l.signature_motif || l.refus_motif) ? `<span class="sous motif">${esc(truncate(l.signature_motif || l.refus_motif, 60))}</span>` : '')
           : expired ? `<span title="${P.tracking.expiredOn(esc(o.valide))}">${P.tracking.expired}</span>` : '—';
         // Measurement figures, as at the top of the detail page.
-        const signatureState = toSign ? P.states.toSignByYou : signedOn ? P.states.signedOn(date(signedOn)) : declined ? P.states.declinedOn(date(l.signature_a || l.refuse_le))
+        const signatureState = toSign ? P.states.toSignByYou : acceptedOn ? P.states.acceptedOn(esc(DAY_MONTH(acceptedOn)))
+          : signedOn ? P.states.signedOn(date(signedOn)) : declined ? P.states.declinedOn(date(l.signature_a || l.refuse_le))
           : expired ? P.states.expiredOn(esc(o.valide)) : reader ? P.states.awaitingSigner : l.signature_ouverte ? P.states.openedNotSigned : P.states.notOpened;
         const card = `mesure-${pageToken}`;
         const measurement = l.accord ? `<button type="button" class="coche" popovertarget="${card}" title="${P.tracking.measurementOn(date(l.accord))}" aria-label="${P.tracking.measurementFigures(date(l.accord))}">${CHECKMARK}</button>
@@ -670,7 +727,7 @@ ${clicks}`;
         const withdrawal = l.retire_le ? ` · ${P.states.withdrawnOn(esc(DATE_DAY(l.retire_le)))}` : l.acces_verifie ? ` · ${P.tracking.signInRequired}` : '';
         const clientArea = l.email && !l.retire_le ? ` · <a href="/espace?apercu=${encodeURIComponent(l.email)}">${P.tracking.clientArea}</a>` : '';
         // Filter keys: the signature status as the row shows it, the page's role, the client, the document.
-        const state = toSign ? 'a-signer' : signedOn ? 'signe' : declined ? 'refuse' : expired ? 'echu' : 'attente';
+        const state = toSign ? 'a-signer' : acceptedOn ? 'accepte' : signedOn ? 'signe' : declined ? 'refuse' : expired ? 'echu' : 'attente';
         const role = reader ? 'lecteur' : l.cosigne ? 'cosignataire' : 'signataire';
         const key = clientKey(client.nom);
         const docKey = l.offre || 'tout';
@@ -858,5 +915,5 @@ ${preview ? '' : `<p class="petit deconnexion"><a href="/deconnexion">${P.common
   const simplePage = (title, html) =>
     page(title, `${toolbar({ trail: [{ libelle: title }] })}<div class="cadre seul"><main><article class="feuille">${html}</article>${siteFooter()}</main></div>`);
 
-  return { renderOffer, renderWithdrawal, renderPreview, renderMeasurements, renderTracking, renderHelp, renderSignIn, renderClientArea, simplePage };
+  return { renderOffer, renderWithdrawal, renderAcceptanceWithdrawal, renderPreview, renderMeasurements, renderTracking, renderHelp, renderSignIn, renderClientArea, simplePage };
 }

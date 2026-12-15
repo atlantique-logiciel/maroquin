@@ -270,6 +270,34 @@ export default (id) => ({
     effect: 'Son lien ne mènera plus nulle part et ses sessions seront fermées. Ses mesures restent au suivi. Le lecteur se rétablit depuis son détail.',
     crumb: 'Retrait',
   },
+  // Acceptance of a quote received outside the tool, noted by the issuer on the tracking detail page, and its withdrawal.
+  acceptance: {
+    title: 'Accord',
+    note: 'Noter l’accord',
+    date: 'Date du oui',
+    origin: 'Origine',
+    // By the code kept in the database (src/acceptance.js, ORIGINS).
+    origins: {
+      reunion: 'réunion',
+      email: 'e-mail',
+      bon_de_commande: 'bon de commande',
+      autre: 'autre',
+    },
+    version: 'Version',
+    versionOf: (n, date) => `version ${n} du ${date}`,
+    noteLabel: 'Note',
+    noteOptional: 'facultative, par exemple un numéro de commande',
+    effect: `La page du client affichera «${F}Devis accepté${F}», sans e-mail à personne. Les relances s’arrêtent.`,
+    notedOn: (date, origin) => `Accord du ${date}, noté par vous${F}: ${origin}.`,
+    withdraw: 'Retirer l’accord noté',
+    withdrawEffect: `La page du client retrouve son état d’avant l’accord${F}: en attente, échu ou refusé.`,
+    // Causes of a refusal, after ?erreur=acceptation-<cause> (worker.js, noteAcceptance).
+    errors: {
+      date: 'Date du oui illisible, ou dans le futur.',
+      origine: 'Origine inconnue.',
+      etat: `Accord impossible sur cette page${F}: déjà signé ou accepté, ou ce n’est pas la page du signataire d’un devis.`,
+    },
+  },
   // Reminders of a quote, invitation to sign an agreement, and the preview of their email.
   reminders: {
     title: 'Relances',
@@ -310,6 +338,7 @@ export default (id) => ({
       toSign: 'À signer par vous',
       pending: 'En attente',
       signed: 'Signés',
+      accepted: 'Acceptés',
       declined: 'Refusés',
       expired: 'Échus',
     },
@@ -321,6 +350,7 @@ export default (id) => ({
       view: 'Voir',
     },
     signedOn: (date) => `Signé le ${date}`,
+    acceptedOn: (date) => `Accepté le ${date}`,
     declinedOn: (date) => `Refusé le ${date}`,
     declined: 'refusé',
     expiredOn: (date) => `Échu le ${date}`,

@@ -27,6 +27,9 @@
 //   POST /suivi/<jeton>/prevenir  invitation to sign an agreement, by the issuer: preview, then send, one per day
 //   POST /suivi/<jeton>/relancer  reminder for a quote awaiting its signature, by the issuer: preview, then send, one per
 //                                 week, at 08:30 when requested at night
+//   POST /suivi/<jeton>/acceptation           acceptance of a quote received outside the tool, noted by the issuer on the
+//                                             signer's page: date of the yes, origin, note; no email goes out
+//   POST /suivi/<jeton>/acceptation/retirer   withdrawal of that noted acceptance, after a page that states its effect
 //
 // Reading measurement: nothing is written without consent; no IP address, browser or header is kept.
 // Sign-in: the email address and the date, for rate limits (24 hours) and the security log; never the IP.
@@ -45,6 +48,7 @@ import { requestCode, verifyCode, isValidAddress, codeHeaders, REQUEST_RETENTION
 import { emailReady, sendEmail } from './email.js';
 import { signedPdf, documensoReady, documensoOrigin, issuerSignature, readEnvelope } from './documenso.js';
 import { schedule, openNotification, task, previewOpen, notify, previewReminder, remind, reminders, reminderAllowedOn, departure, paris } from './notifications.js';
+import { canNote, parseNote, todayParis } from './acceptance.js';
 
 // Reading measurement extended beyond 2026 (2026-10-20): consent given with the current text, version 2,
 // covers measurements deleted one year after the last visit. Measurements taken under version 1 are still deleted at the
@@ -435,6 +439,8 @@ async function tracking(env) {
             (SELECT s.statut FROM signature s WHERE s.jeton = COALESCE(d.page_signataire, d.jeton)) AS signature_statut,
             (SELECT s.a FROM signature s WHERE s.jeton = COALESCE(d.page_signataire, d.jeton)) AS signature_a,
             (SELECT s.motif FROM signature s WHERE s.jeton = COALESCE(d.page_signataire, d.jeton)) AS signature_motif,
+            (SELECT x.a FROM acceptation x WHERE x.jeton = COALESCE(d.page_signataire, d.jeton)) AS acceptation_a,
+            (SELECT x.origine FROM acceptation x WHERE x.jeton = COALESCE(d.page_signataire, d.jeton)) AS acceptation_origine,
             d.enveloppe, (SELECT e.a FROM signature_emetteur e WHERE e.enveloppe = d.enveloppe) AS emetteur_signe_le
        FROM destinataire d
       ORDER BY groupe_cree_le DESC, groupe_nom, COALESCE(d.page_signataire, d.jeton),
@@ -775,6 +781,49 @@ async function addReader(request, env, T, url, pageToken) {
   ).bind(d.jeton, email).first());
   if (already) return refusal('deja');
   return redirect(`/suivi/${d.jeton}?ajoute=${await createReader(env, d, name, email)}`);
+}
+
+// Acceptance of a quote received outside the tool (2026-12-15), noted by the issuer from the signer's detail page: the
+// date of the yes, its origin and a note, on the quote's current version. No email, to the client or to the issuer.
+// Refusal: back to the detail page, with its cause; "etat" (state) for a page that cannot take one (canNote).
+async function noteAcceptance(request, env, T, url, pageToken) {
+  if (!(await issuer(request, env))) return restricted(env, T);
+  if (foreignOrigin(request, url)) return notice(env, T, T.server.restricted.title, T.server.restricted.origin, 403);
+  const d = await recipient(env, pageToken, { withdrawn: true });
+  if (!d) return notFound(env, T);
+  const o = OFFERS[d.offre];
+  const refusal = (cause) => redirect(`/suivi/${d.jeton}?erreur=acceptation-${cause}`);
+  if (!canNote(d, o)) return refusal('etat');
+  let f;
+  try {
+    f = await request.formData();
+  } catch {
+    f = new FormData();
+  }
+  const x = parseNote({ a: f.get('a'), origine: f.get('origine'), note: f.get('note') }, o, todayParis());
+  if (x.erreur) return refusal(x.erreur);
+  await env.DB.prepare(
+    "INSERT INTO acceptation (jeton, a, moyen, origine, note, version, enregistre_le) VALUES (?, ?, 'note', ?, ?, ?, ?) ON CONFLICT (jeton) DO NOTHING",
+  ).bind(d.jeton, x.a, x.origine, x.note, o.version || 1, new Date().toISOString()).run();
+  return redirect(`/suivi/${d.jeton}`);
+}
+
+// Withdrawal of a noted acceptance, for a typing error, from the signer's detail page: first a page that states its
+// effect, then the withdrawal from its button. The pages go back to their state before the acceptance: pending, expired
+// or declined. Nothing noted (already withdrawn): back to the detail page.
+async function withdrawAcceptance(request, env, T, url, pageToken) {
+  if (!(await issuer(request, env))) return restricted(env, T);
+  if (foreignOrigin(request, url)) return notice(env, T, T.server.restricted.title, T.server.restricted.origin, 403);
+  const d = await recipient(env, pageToken, { withdrawn: true });
+  if (!d || d.page_signataire) return notFound(env, T);
+  let step = 'confirmer';
+  try {
+    step = String((await request.formData()).get('etape') || 'confirmer');
+  } catch {}
+  if (d.acceptation_moyen !== 'note') return redirect(`/suivi/${d.jeton}`);
+  if (step !== 'retirer') return html(env, views(T).renderAcceptanceWithdrawal({ pageToken: d.jeton, name: d.nom, on: d.acceptation_a }), 200, forms(env));
+  await env.DB.prepare("DELETE FROM acceptation WHERE jeton = ? AND moyen = 'note'").bind(d.jeton).run();
+  return redirect(`/suivi/${d.jeton}`);
 }
 
 // ─── Documenso webhook ───────────────────────────────────────────────────────
@@ -1130,6 +1179,10 @@ async function dispatch(request, env, T, ctx) {
     if (v) return notifyClient(request, env, T, url, v[1]);
     const rl = p.match(/^\/suivi\/([^/]+)\/relancer$/);
     if (rl) return remindClient(request, env, T, url, rl[1]);
+    const ac = p.match(/^\/suivi\/([^/]+)\/acceptation$/);
+    if (ac) return noteAcceptance(request, env, T, url, ac[1]);
+    const ar = p.match(/^\/suivi\/([^/]+)\/acceptation\/retirer$/);
+    if (ar) return withdrawAcceptance(request, env, T, url, ar[1]);
     const c = p.match(/^\/connexion\/(code|verifier)$/);
     if (c) return postSignIn(c[1], request, env, T, ctx, url);
     const m = p.match(/^\/api\/(choix|visite|temps|clic|oubli)$/);
@@ -1287,14 +1340,17 @@ async function dispatch(request, env, T, ctx) {
     if (!d) return notFound(env, T);
     const pages = await linkedPages(env, d);
     // After adding a reader: their name and the link to give them, read from the database; or the reason the addition
-    // was refused.
+    // was refused, or the cause of a refused acceptance ("acceptation-<cause>"). Own keys of the texts only.
     let note = null;
     const added = url.searchParams.get('ajoute');
     const addedReader = added ? await env.DB.prepare('SELECT jeton, nom FROM destinataire WHERE jeton = ? AND page_signataire = ?').bind(added, d.jeton).first() : null;
     if (addedReader) note = T.server.readerAddedHtml(esc(shortName(addedReader.nom)), esc(readerLink(appOrigin(env) || url.origin, d, addedReader.jeton)));
-    const error = T.texts.invitation.errors[url.searchParams.get('erreur')] || null;
-    // The detail page carries forms (settings, withdrawal, addition): they must be able to submit.
-    return html(env, views(T).renderMeasurements(await measurements(env, d.jeton), { reader: false, pageToken: d.jeton, name: d.nom, pages, note, error: error }), 200, forms(env));
+    const cause = url.searchParams.get('erreur') || '';
+    const textOf = (texts, key) => (Object.hasOwn(texts, key) ? texts[key] : null);
+    const error = textOf(T.texts.invitation.errors, cause) || textOf(T.pages.acceptance.errors, cause.replace(/^acceptation-/, ''));
+    // The detail page carries forms (settings, withdrawal, addition, acceptance): they must be able to submit.
+    return html(env, views(T).renderMeasurements(await measurements(env, d.jeton),
+      { reader: false, pageToken: d.jeton, name: d.nom, pages, note, error: error, canNote: canNote(d, OFFERS[d.offre]) }), 200, forms(env));
   }
 
   // Fonts, stylesheet, script, favicon. Quote files (/f/) only go out through their page.

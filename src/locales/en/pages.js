@@ -267,6 +267,34 @@ export default (id) => ({
     effect: 'Their link will no longer lead anywhere and their sessions will be closed. Their statistics remain in tracking. The reader can be restored from their detail page.',
     crumb: 'Removal',
   },
+  // Acceptance of a quote received outside the tool, noted by the issuer on the tracking detail page, and its withdrawal.
+  acceptance: {
+    title: 'Acceptance',
+    note: 'Record the acceptance',
+    date: 'Date of acceptance',
+    origin: 'Origin',
+    // By the code kept in the database (src/acceptance.js, ORIGINS).
+    origins: {
+      reunion: 'meeting',
+      email: 'email',
+      bon_de_commande: 'purchase order',
+      autre: 'other',
+    },
+    version: 'Version',
+    versionOf: (n, date) => `version ${n} dated ${date}`,
+    noteLabel: 'Note',
+    noteOptional: 'optional, for example an order number',
+    effect: 'The client’s page will show “Quote accepted”, with no email to anyone. Reminders stop.',
+    notedOn: (date, origin) => `Accepted on ${date}, recorded by you: ${origin}.`,
+    withdraw: 'Remove the recorded acceptance',
+    withdrawEffect: 'The client’s page goes back to its state before the acceptance: pending, expired or declined.',
+    // Causes of a refusal, after ?erreur=acceptation-<cause> (worker.js, noteAcceptance).
+    errors: {
+      date: 'Date of acceptance unreadable, or in the future.',
+      origine: 'Unknown origin.',
+      etat: 'Acceptance not possible on this page: already signed or accepted, or not the signer’s page of a quote.',
+    },
+  },
   // Reminders of a quote, invitation to sign an agreement, and the preview of their email.
   reminders: {
     title: 'Reminders',
@@ -307,6 +335,7 @@ export default (id) => ({
       toSign: 'To be signed by you',
       pending: 'Pending',
       signed: 'Signed',
+      accepted: 'Accepted',
       declined: 'Declined',
       expired: 'Expired',
     },
@@ -318,6 +347,7 @@ export default (id) => ({
       view: 'View',
     },
     signedOn: (date) => `Signed on ${date}`,
+    acceptedOn: (date) => `Accepted on ${date}`,
     declinedOn: (date) => `Declined on ${date}`,
     declined: 'declined',
     expiredOn: (date) => `Expired on ${date}`,

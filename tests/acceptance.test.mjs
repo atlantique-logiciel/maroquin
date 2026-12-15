@@ -1,6 +1,8 @@
 // Acceptance of a quote noted by the issuer (2026-12-15, lot A): the acceptation table, the accepted state on the client's
-// pages, reminders and retention. Whole Worker, in-memory SQLite database with the real schema (node:sqlite), simulated
-// OCI. The acceptance is written here straight into its table: one row on the signer's page, for the whole document.
+// pages, reminders and retention; then the issuer's form on the tracking detail page, its withdrawal and the tracking
+// state. Whole Worker, in-memory SQLite database with the real schema (node:sqlite), simulated OCI. Sections 1 to 7 write
+// the acceptance straight into its table: one row on the signer's page, for the whole document. Section 8 goes through
+// the issuer's routes.
 import './clock.mjs';
 import { DOCS } from './documents.mjs';
 import { DatabaseSync } from 'node:sqlite';
@@ -161,6 +163,185 @@ check('conservation : gardé trois ans après le dernier contact', kept === 0, `
 const erased = await eraseExpiredRecords(env2, new Date('2031-10-21')).catch((e) => e.message);
 const noAcceptation = !db2.prepare("SELECT 1 AS x FROM acceptation WHERE jeton = 'jetonconservation001'").get();
 check('conservation : effacé cinq ans après l’accord, ligne d’accord comprise', erased > 0 && noAcceptation, `${erased}`);
+
+// 8. Noted by the issuer from the tracking detail page: the form, its refusals, the record, then its withdrawal. Quote
+// 209902-23 ("marge"), version 2, first issued on 2026-10-20: a signer, a reader and a co-signer. Around it: an
+// agreement, a quote signed in Documenso, one declined in Documenso, and two for the length of the note.
+const F = ' ', N = ' ';
+const MARGE = 'jetonmargesignat0001', CRM = 'jetoncrmrefuse000001';
+page(MARGE, 'Léa Martin — marge', 'marge', { lien: 'https://parapheur.example/sign/margetoken01', pdf: '/f/x/Devis-209902-23.pdf', email: 'lea@example.com' });
+page('jetonmargelecteur001', 'Yann Gris — marge', 'marge', { pdf: '/f/x/Devis-209902-23.pdf', email: 'yann@example.com', page_signataire: MARGE });
+page('jetonmargecosign0001', 'Olivier Petit — marge', 'marge',
+  { lien: 'https://parapheur.example/sign/margetoken02', pdf: '/f/x/Devis-209902-23.pdf', email: 'olivier@example.com', page_signataire: MARGE, cosigne: 1 });
+page('jetonaccordnda000001', 'Paul Exemple — confidentialité', 'confidentialite',
+  { lien: 'https://parapheur.example/sign/ndatoken0001', pdf: '/f/x/Accord-confidentialite-Atelier-Exemple.pdf', email: 'paul@example.com' });
+page('jetoncloturesigne001', 'Marc Dupont — clôture', 'cloture', { pdf: '/f/x/Devis-209902-24.pdf', email: 'marc@example.com' });
+page(CRM, 'Anne Morel — CRM', 'crm', { lien: 'https://parapheur.example/sign/crmtoken0001', pdf: '/f/x/Devis-209902-22.pdf', email: 'anne@example.com' });
+page('jetonplanningnote001', 'Paul Martin — planning', 'planning', { pdf: '/f/x/Devis-209902-21.pdf', email: 'paul.martin@example.com' });
+page('jetonbinote000000001', 'Lou Fabre — BI', 'bi', { pdf_bi: '/f/x/Devis-209901-12.pdf', email: 'lou@example.com' });
+const signature = db.prepare('INSERT INTO signature (jeton, statut, a, enveloppe, motif) VALUES (?, ?, ?, ?, ?)');
+signature.run('jetoncloturesigne001', 'signe', '2026-10-21T08:00:00.000Z', 'envelope_cloture01', null);
+signature.run(CRM, 'refuse', '2026-10-22T08:15:00.000Z', 'envelope_crm000001', 'Budget reporté');
+
+const rowOf = (pageToken) => db.prepare('SELECT * FROM acceptation WHERE jeton = ?').get(pageToken) ?? null;
+const count = (table) => db.prepare(`SELECT COUNT(*) AS n FROM ${table}`).get().n;
+const where = (r) => String(r.headers.get('location'));
+const issuerPost = (path, fields, { cookie = ckIssuer, origin = ORIGIN } = {}) =>
+  call(path, { method: 'POST', cookie, requestHeaders: origin ? { origin } : {}, content: new URLSearchParams(fields) });
+const noteOn = (pageToken, fields, options) => issuerPost(`/suivi/${pageToken}/acceptation`, fields, options);
+const withdrawOn = (pageToken, fields, options) => issuerPost(`/suivi/${pageToken}/acceptation/retirer`, fields, options);
+const YES = { a: '2026-10-24', origine: 'reunion' };
+
+// 8a. The form, on the signer's detail page only: the current version without a choice, the date between the first issue
+// and today, today by default
+const form = await read(`/suivi/${MARGE}`, { cookie: ckIssuer });
+check('fiche : formulaire « Noter l’accord », version en cours, dates bornées', form.includes(`action="/suivi/${MARGE}/acceptation"`)
+  && form.includes('version 2 du') && !form.includes('name="version"') && form.includes('max="2026-10-25"') && form.includes('min="2026-10-20"'));
+check('fiche : aujourd’hui par défaut, quatre origines, note facultative, effet annoncé', form.includes('value="2026-10-25"')
+  && ['reunion', 'email', 'bon_de_commande', 'autre'].every((k) => form.includes(`<option value="${k}"`)) && form.includes('name="note"')
+  && form.includes('>Noter l’accord</button>') && form.includes(`La page du client affichera «${F}Devis accepté${F}», sans e-mail à personne. Les relances s’arrêtent.`));
+const readerDetail = await read('/suivi/jetonmargelecteur001', { cookie: ckIssuer });
+const cosignerDetail = await read('/suivi/jetonmargecosign0001', { cookie: ckIssuer });
+check('fiche : ni le lecteur ni le second signataire n’ont le formulaire', !readerDetail.includes('/acceptation"') && !cosignerDetail.includes('/acceptation"')
+  && readerDetail.includes('<h2>Signature</h2>') && cosignerDetail.includes('<h2>Signature</h2>'));
+
+// 8b. Pages that cannot take an acceptance: refused with the cause "etat", nothing written for the page or its group
+const n0 = count('acceptation');
+const refusedWithState = async (pageToken) => where(await noteOn(pageToken, YES)) === `/suivi/${pageToken}?erreur=acceptation-etat`;
+const states = [await refusedWithState('jetonaccordnda000001'), await refusedWithState('jetonmargelecteur001'), await refusedWithState('jetonmargecosign0001')];
+const [nda, reader, cosigner] = ['jetonaccordnda000001', 'jetonmargelecteur001', 'jetonmargecosign0001'].map(rowOf);
+check('noter : accord, page de lecteur, page de co-signataire refusés', [nda, reader, cosigner].every((x) => x === null) && states.every(Boolean)
+  && !rowOf(MARGE) && count('acceptation') === n0, states.join(' '));
+const signedForm = await read('/suivi/jetoncloturesigne001', { cookie: ckIssuer });
+const signedState = await refusedWithState('jetoncloturesigne001');
+const signedRow = rowOf('jetoncloturesigne001');
+check('noter : devis signé dans Documenso, ni formulaire ni ligne', !signedForm.includes('/acceptation"') && !signedRow && signedState);
+
+// 8c. Wrong input, on the signer's page: back to the detail page with the cause, nothing written
+const tryNote = async (fields) => where(await noteOn(MARGE, fields));
+const redirectFuture = await tryNote({ ...YES, a: '2026-10-26' });
+const redirectBad = await tryNote({ ...YES, a: '2026-02-30' });
+const unreadable = [];
+for (const a of ['24/10/2026', '2026-10-24T09:00', '2026-13-01', '']) unreadable.push(await tryNote({ ...YES, a }));
+unreadable.push(await tryNote({ origine: 'reunion' }));
+const redirectOrigin = await tryNote({ ...YES, origine: 'salon' });
+const noOrigin = await tryNote({ a: '2026-10-24' });
+const redirectOld = await tryNote({ ...YES, a: '2021-10-24' });
+const eve = await tryNote({ ...YES, a: '2026-10-19' });
+check('noter : date future refusée', redirectFuture.endsWith('erreur=acceptation-date'), redirectFuture);
+check('noter : date illisible refusée', redirectBad.endsWith('erreur=acceptation-date') && unreadable.every((x) => x.endsWith('erreur=acceptation-date')),
+  [redirectBad, ...unreadable].join(' '));
+check('noter : origine inconnue refusée', redirectOrigin.endsWith('erreur=acceptation-origine') && noOrigin.endsWith('erreur=acceptation-origine'), redirectOrigin);
+check('noter : date avant la première émission refusée', redirectOld.endsWith('erreur=acceptation-date') && eve.endsWith('erreur=acceptation-date'), redirectOld);
+check('noter : rien d’écrit après une saisie fausse', !rowOf(MARGE) && count('acceptation') === n0);
+const datePage = await read(`/suivi/${MARGE}?erreur=acceptation-date`, { cookie: ckIssuer });
+const statePage = await read(`/suivi/${MARGE}?erreur=acceptation-etat`, { cookie: ckIssuer });
+check('fiche : la cause du refus en tête', datePage.includes('<p class="refus" role="alert">Date du oui illisible, ou dans le futur.</p>')
+  && statePage.includes(`<p class="refus" role="alert">Accord impossible sur cette page${F}: déjà signé ou accepté, ou ce n’est pas la page du signataire d’un devis.</p>`));
+
+// 8d. The issuer's session through Google, from the site: anything else is refused
+const crossSite = await noteOn(MARGE, YES, { origin: 'https://autre.example' });
+const crossRow = rowOf(MARGE);
+check('noter : autre origine refusée', crossSite.status === 403 && !crossRow, `${crossSite.status}`);
+const clientPost = await noteOn(MARGE, YES, { cookie: ckH });
+const anonymous = await noteOn(MARGE, YES, { cookie: null });
+const clientRow = rowOf(MARGE);
+check('noter : session de client refusée', clientPost.status === 403 && anonymous.status === 403 && !clientRow, `${clientPost.status} ${anonymous.status}`);
+
+// 8e. The record: the current version, no email, the client's pages and the co-signer's accepted; one per document
+const before = emails.length, notices = count('avis');
+const recorded = await noteOn(MARGE, { ...YES, note: '' });
+const noted = rowOf(MARGE);
+const clientPage = await read(`/o/${MARGE}`);
+check('noter : accord enregistré, page acceptée, aucun e-mail', recorded.status === 302 && where(recorded) === `/suivi/${MARGE}`
+  && noted?.a === '2026-10-24' && noted.origine === 'reunion' && noted.version === 2 && noted.moyen === 'note' && noted.note === null
+  && clientPage.includes('Accord du 24/10/2026.') && emails.length === before && count('avis') === notices, JSON.stringify(noted));
+const cosignerPage = await read('/o/jetonmargecosign0001');
+check('second signataire : l’accord noté sur la page du signataire, plus rien à signer', cosignerPage.includes('Accord du 24/10/2026.')
+  && !cosignerPage.includes('Signer ici') && status(cosignerPage) === 'Accepté', status(cosignerPage));
+const again = await tryNote({ a: '2026-10-25', origine: 'email' });
+check('noter : un seul accord par document, le premier gardé', again.endsWith('erreur=acceptation-etat') && rowOf(MARGE)?.a === '2026-10-24'
+  && rowOf(MARGE)?.origine === 'reunion', again);
+const detail = await read(`/suivi/${MARGE}`, { cookie: ckIssuer });
+check('fiche : accord noté, origine, version, bouton de retrait, plus de formulaire', detail.includes('<h2>Accord</h2>')
+  && detail.includes(`Accord du 24/10/2026, noté par vous${F}: réunion.`) && detail.includes('version 2 du 24/11/2026')
+  && detail.includes(`action="/suivi/${MARGE}/acceptation/retirer"`) && !detail.includes(`action="/suivi/${MARGE}/acceptation"`));
+const readerAfter = await read('/suivi/jetonmargelecteur001', { cookie: ckIssuer });
+check('fiche du lecteur : l’accord en lecture, sans retrait', readerAfter.includes(`Accord du 24/10/2026, noté par vous${F}: réunion.`)
+  && !readerAfter.includes('/acceptation/retirer"'));
+const english = await read(`/suivi/${MARGE}`, { cookie: ckIssuer, requestHeaders: { 'accept-language': 'en' } });
+check('fiche en anglais : l’accord noté', english.includes('<h2>Acceptance</h2>') && english.includes('Accepted on 24/10/2026, recorded by you: meeting.'));
+
+// 8f. The note: control characters and doubled spaces out, 200 characters at most, cut by character
+const long = `Bon de commande <b>4521</b>,\n\tsigné   le 21/10. ${'x'.repeat(250)}`;
+await noteOn('jetonplanningnote001', { a: '2026-10-21', origine: 'bon_de_commande', note: long });
+const longRow = rowOf('jetonplanningnote001');
+check('noter : note coupée à 200 caractères', longRow?.note?.length === 200 && longRow.note.startsWith('Bon de commande <b>4521</b>, signé le 21/10. xx'),
+  longRow?.note?.slice(0, 60));
+const planningDetail = await read('/suivi/jetonplanningnote001', { cookie: ckIssuer });
+check('fiche : la note échappée, l’origine en clair', planningDetail.includes('Bon de commande &lt;b&gt;4521&lt;/b&gt;, signé le 21/10.')
+  && !planningDetail.includes('<b>4521') && planningDetail.includes(`noté par vous${F}: bon de commande.`));
+await noteOn('jetonbinote000000001', { a: '2026-10-22', origine: 'autre', note: '😀'.repeat(250) });
+const emoji = rowOf('jetonbinote000000001')?.note || '';
+check('noter : note coupée par caractère, jamais au milieu d’un emoji', emoji === '😀'.repeat(200), `${Array.from(emoji).length}`);
+
+// 8g. A quote declined in Documenso: the acceptance is noted over the refusal, then withdrawn, after a confirmation page,
+// and the refusal comes back
+const refusedForm = await read(`/suivi/${CRM}`, { cookie: ckIssuer });
+await noteOn(CRM, { a: '2026-10-23', origine: 'email' });
+const refusedRow = rowOf(CRM);
+const refusedPage = await read(`/o/${CRM}`);
+check('noter : devis refusé, accord enregistré par la route', refusedForm.includes(`action="/suivi/${CRM}/acceptation"`) && refusedRow?.moyen === 'note'
+  && refusedPage.includes('Accord du 23/10/2026.') && !refusedPage.includes('Devis refusé le 22/10/2026.'));
+let tracking = await read('/suivi', { cookie: ckIssuer });
+const trackingRow = (pageToken) => tracking.split('<tr').find((x) => x.includes(`href="/suivi/${pageToken}"`)) || '';
+check('suivi : l’accord passe avant le refus', trackingRow(CRM).includes('data-etat="accepte"') && trackingRow(CRM).includes('<span class="sous motif">e-mail</span>')
+  && !trackingRow(CRM).includes('>refusé<'));
+const confirm = await withdrawOn(CRM, {});
+const confirmBody = await text(confirm);
+check('retirer : confirmation d’abord', confirm.status === 200 && confirmBody.includes('Retirer l’accord noté') && confirmBody.includes('name="etape" value="retirer"')
+  && confirmBody.includes(`href="/suivi/${CRM}">Annuler</a>`) && confirmBody.includes('Accord du 23/10/2026.') && Boolean(rowOf(CRM)), `${confirm.status}`);
+const readerWithdraw = await issuerPost('/suivi/jetonmargelecteur001/retirer', {});
+check('retirer : même en-tête CSP que le retrait d’un lecteur', readerWithdraw.status === 200
+  && confirm.headers.get('content-security-policy') === readerWithdraw.headers.get('content-security-policy')
+  && /form-action 'self'/.test(confirm.headers.get('content-security-policy') || ''));
+const wCross = await withdrawOn(MARGE, { etape: 'retirer' }, { origin: 'https://autre.example' });
+const wClient = await withdrawOn(MARGE, { etape: 'retirer' }, { cookie: ckH });
+const wReader = await withdrawOn('jetonmargelecteur001', { etape: 'retirer' });
+check('retirer : autre origine, session de client, page de lecteur refusées', wCross.status === 403 && wClient.status === 403 && wReader.status === 404
+  && Boolean(rowOf(MARGE)), `${wCross.status} ${wClient.status} ${wReader.status}`);
+const done = await withdrawOn(CRM, { etape: 'retirer' });
+const afterRow = rowOf(CRM);
+const pageAfter = await read(`/o/${CRM}`);
+check('retirer : état d’avant, refus compris', done.status === 302 && where(done) === `/suivi/${CRM}` && !afterRow
+  && pageAfter.includes('Devis refusé le 22/10/2026.') && pageAfter.includes(`Refusé en ligne le 22/10/2026 à 10${N}h${N}15.`));
+const n1 = count('acceptation');
+const twice = await withdrawOn(CRM, { etape: 'retirer' });
+const crmDetail = await read(`/suivi/${CRM}`, { cookie: ckIssuer });
+check('retirer : sans accord noté, retour à la fiche, le formulaire de nouveau', twice.status === 302 && where(twice) === `/suivi/${CRM}`
+  && count('acceptation') === n1 && crmDetail.includes(`action="/suivi/${CRM}/acceptation"`));
+
+// 8h. Tracking page: the accepted row, its origin below the check mark, the filter chip; the whole group accepted
+tracking = await read('/suivi', { cookie: ckIssuer });
+check('suivi : ligne acceptée, origine, puce', trackingRow(MARGE).includes('data-etat="accepte"') && trackingRow(MARGE).includes('aria-label="Accepté le 24/10"')
+  && trackingRow(MARGE).includes('<span class="sous motif">réunion</span>') && tracking.includes('data-etat="accepte" aria-pressed="false">Acceptés'));
+check('suivi : lecteur et second signataire, même état', trackingRow('jetonmargelecteur001').includes('data-etat="accepte"')
+  && trackingRow('jetonmargecosign0001').includes('data-etat="accepte"'));
+check('suivi : fiche de mesure, accepté le …', trackingRow('jetondevisaccord0001').includes('<dt>Signature</dt><dd>accepté le 20/10</dd>'));
+check('suivi : accord retiré, le refus revient', trackingRow(CRM).includes('data-etat="refuse"') && trackingRow(CRM).includes('Budget reporté'));
+const late = new Date('2026-12-20T12:00:00Z'); // after 08/12/2026, the end of validity of 209902-23
+const lateRow = { jeton: MARGE, nom: 'Léa Martin — marge', offre: 'marge', email: 'lea@example.com', cree_le: CREATED, ouvertures: 0 };
+check('suivi : échu sans accord, témoin', V.renderTracking([lateRow], { now: late }).includes('data-etat="echu"'));
+check('suivi : échu puis accepté, accepté', V.renderTracking([{ ...lateRow, acceptation_a: '2026-10-24', acceptation_origine: 'reunion' }], { now: late })
+  .includes('data-etat="accepte"'));
+
+// 8i. Detail page after the end of validity: with an acceptance, the Signature block no longer says "échu" (expired)
+const measured = { visites: [], sections: [], clics: [], accord: null, offre: 'marge', signature: null, lectureSeule: false, signataire: true,
+  acceptation: { a: '2026-10-24', moyen: 'note', origine: 'reunion', note: null, version: 2, enregistre_le: '2026-10-25T08:00:00.000Z' } };
+const lateDetail = (m) => V.renderMeasurements(m, { reader: false, pageToken: MARGE, name: 'Léa Martin — marge', now: late });
+check('fiche échue sans accord : « Échu le … », témoin', lateDetail({ ...measured, acceptation: null }).includes('Échu le 08/12/2026, sans signature.'));
+check('fiche échue puis acceptée : le bloc « Signature » ne dit plus « échu »', !lateDetail(measured).includes('Échu le')
+  && lateDetail(measured).includes(`Accord du 24/10/2026, noté par vous${F}: réunion.`));
 
 console.log(failures ? `${failures} échec(s)` : 'tous les cas passent');
 process.exit(failures ? 1 : 0);
