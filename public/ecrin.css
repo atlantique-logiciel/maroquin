@@ -197,8 +197,8 @@ table.certificat td.empreinte { font-size: 13px; word-break: break-all; }
 .connexion { margin: 1.6rem 0 1.2rem; }
 .formulaire label { display: block; font-family: var(--sans); font-weight: 700; font-size: 14px; color: var(--marine); margin-bottom: .45rem; }
 .formulaire .ligne { display: flex; flex-wrap: wrap; gap: .6rem; }
-.formulaire input { flex: 1 1 16rem; min-width: 0; font: inherit; font-size: 16px; padding: .7rem .8rem; border: 1px solid #b9c2d6; border-radius: 0; background: #fff; color: var(--ink); }
-.formulaire input:focus { outline: 2px solid var(--vif); outline-offset: 0; border-color: var(--vif); }
+.formulaire input, .formulaire select { flex: 1 1 16rem; min-width: 0; font: inherit; font-size: 16px; padding: .7rem .8rem; border: 1px solid #b9c2d6; border-radius: 0; background: #fff; color: var(--ink); }
+.formulaire input:focus, .formulaire select:focus { outline: 2px solid var(--vif); outline-offset: 0; border-color: var(--vif); }
 .formulaire input#code { flex: 0 1 11rem; font-family: var(--titre); font-weight: 700; font-size: 20px; letter-spacing: .18em; text-align: center; }
 .bouton { background: var(--bleu); color: #fff; border: 0; font-family: var(--titre); font-weight: 700; font-size: 16px; padding: .7rem 1.3rem; }
 .bouton:hover { background: var(--marine-2); }
@@ -220,6 +220,7 @@ form.autre { font-family: var(--sans); font-size: 13px; color: var(--soft); marg
 .formulaire.prevenir { margin: .6rem 0; }
 .formulaire.ajouter-lecteur { margin: 1rem 0 .4rem; }
 .formulaire.ajouter-lecteur label { margin-top: .7rem; }
+.formulaire.noter-accord label { margin-top: .7rem; }
 
 /* Below the sheet */
 .bas { font-size: 12.5px; color: var(--soft); padding: 1.2rem .2rem 0; line-height: 1.5; } /* 4.9:1 on the background, above 4.5 */

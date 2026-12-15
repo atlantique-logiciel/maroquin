@@ -293,7 +293,7 @@ export default (id) => ({
     withdrawEffect: `La page du client retrouve son état d’avant l’accord${F}: en attente, échu ou refusé.`,
     // Causes of a refusal, after ?erreur=acceptation-<cause> (worker.js, noteAcceptance).
     errors: {
-      date: 'Date du oui illisible, ou dans le futur.',
+      date: 'Date du oui illisible, dans le futur, ou avant la première émission du devis.',
       origine: 'Origine inconnue.',
       etat: `Accord impossible sur cette page${F}: déjà signé ou accepté, ou ce n’est pas la page du signataire d’un devis.`,
     },

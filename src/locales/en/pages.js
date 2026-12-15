@@ -290,7 +290,7 @@ export default (id) => ({
     withdrawEffect: 'The client’s page goes back to its state before the acceptance: pending, expired or declined.',
     // Causes of a refusal, after ?erreur=acceptation-<cause> (worker.js, noteAcceptance).
     errors: {
-      date: 'Date of acceptance unreadable, or in the future.',
+      date: 'Date of acceptance unreadable, in the future, or before the quote was first issued.',
       origine: 'Unknown origin.',
       etat: 'Acceptance not possible on this page: already signed or accepted, or not the signer’s page of a quote.',
     },

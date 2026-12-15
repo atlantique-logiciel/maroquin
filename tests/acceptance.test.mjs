@@ -236,8 +236,10 @@ check('noter : origine inconnue refusée', redirectOrigin.endsWith('erreur=accep
 check('noter : date avant la première émission refusée', redirectOld.endsWith('erreur=acceptation-date') && eve.endsWith('erreur=acceptation-date'), redirectOld);
 check('noter : rien d’écrit après une saisie fausse', !rowOf(MARGE) && count('acceptation') === n0);
 const datePage = await read(`/suivi/${MARGE}?erreur=acceptation-date`, { cookie: ckIssuer });
+const dateEnglish = await read(`/suivi/${MARGE}?erreur=acceptation-date`, { cookie: ckIssuer, requestHeaders: { 'accept-language': 'en' } });
 const statePage = await read(`/suivi/${MARGE}?erreur=acceptation-etat`, { cookie: ckIssuer });
-check('fiche : la cause du refus en tête', datePage.includes('<p class="refus" role="alert">Date du oui illisible, ou dans le futur.</p>')
+check('fiche : la cause du refus en tête', datePage.includes('<p class="refus" role="alert">Date du oui illisible, dans le futur, ou avant la première émission du devis.</p>')
+  && dateEnglish.includes('<p class="refus" role="alert">Date of acceptance unreadable, in the future, or before the quote was first issued.</p>')
   && statePage.includes(`<p class="refus" role="alert">Accord impossible sur cette page${F}: déjà signé ou accepté, ou ce n’est pas la page du signataire d’un devis.</p>`));
 
 // 8d. The issuer's session through Google, from the site: anything else is refused
@@ -351,6 +353,12 @@ const lateDetail = (m) => V.renderMeasurements(m, { reader: false, pageToken: MA
 check('fiche échue sans accord : « Échu le … », témoin', lateDetail({ ...measured, acceptation: null }).includes('Échu le 08/12/2026, sans signature.'));
 check('fiche échue puis acceptée : le bloc « Signature » ne dit plus « échu »', !lateDetail(measured).includes('Échu le')
   && lateDetail(measured).includes(`Accord du 24/10/2026, noté par vous${F}: réunion.`));
+
+// 8j. Stylesheet: the origin's select drawn like the inputs of a form, the fields of the acceptance form spaced like those
+// of the addition of a reader
+const css = readFileSync(new URL('../public/ecrin.css', import.meta.url), 'utf8');
+check('feuille de style : le choix de l’origine comme les champs, les champs de l’accord espacés', css.includes('.formulaire input, .formulaire select {')
+  && css.includes('.formulaire input:focus, .formulaire select:focus {') && css.includes('.formulaire.noter-accord label { margin-top: .7rem; }'));
 
 console.log(failures ? `${failures} échec(s)` : 'tous les cas passent');
 process.exit(failures ? 1 : 0);
