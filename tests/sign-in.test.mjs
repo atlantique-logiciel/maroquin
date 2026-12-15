@@ -164,6 +164,9 @@ const subLine = (sub) => `connexion Google de l\u2019émetteur, sub ${sub}\u202f
 const unpinned = await back({ sub: '333' }, {});
 check('émetteur sans sub épinglé : une ligne de log, avec son sub seul', unpinned.logs.length === 1 && unpinned.logs[0] === subLine('333') && !unpinned.logs[0].includes('@'), unpinned.logs.join(' | '));
 check('émetteur, réglage du sub vide : la ligne aussi', (await back({ sub: '333' }, { EMETTEUR_GOOGLE_SUB: ' , ' })).logs.join(' | ') === subLine('333'));
+// The rollout order: the domain set first, the sub then read in the log.
+const domainOnly = await back({ sub: '333', hd: 'example.com' }, { EMETTEUR_GOOGLE_HD: 'example.com' });
+check('émetteur, domaine seul réglé : admis, la ligne aussi', !domainOnly.refus && domainOnly.logs.join(' | ') === subLine('333'), domainOnly.refus || domainOnly.logs.join(' | '));
 check('émetteur au sub épinglé : aucune ligne', (await back({ sub: '222' }, { EMETTEUR_GOOGLE_SUB: '111,222' })).logs.length === 0);
 check('émetteur refusé pour son domaine : aucune ligne', (await back({ sub: '333', hd: 'example.net' }, { EMETTEUR_GOOGLE_HD: 'example.com' })).logs.length === 0);
 check('client : aucune ligne', (await back({ email: 'client@example.net', sub: '444' }, {}, clientRole)).logs.length === 0);
