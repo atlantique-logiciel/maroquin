@@ -975,15 +975,24 @@ export async function reconcile(env, ctx, now = new Date()) {
 }
 
 // Health, for the sentinel: the live version and the last complete run of the 15-minute task. Nothing
-// personal. 503 if the task has not run for 40 minutes, or if the database does not respond.
+// personal. 503 if the task has not run for 40 minutes, if the database does not respond, or if it lacks the table
+// acceptation (2026-12-15): the table comes before the code that reads it, and a deployment made without it fails the
+// probe of scripts/deploy. Empty or not, the table only has to exist.
 const HEARTBEAT_MAX_MS = 40 * 60_000;
 async function health(env) {
   let heartbeat = null;
   let documents = false;
+  let acceptances = false;
   try {
     heartbeat = (await env.DB.prepare("SELECT a FROM battement WHERE nom = 'tache'").first())?.a || null;
   } catch (e) {
     console.error('santé :', e.message);
+  }
+  try {
+    await env.DB.prepare('SELECT 1 FROM acceptation LIMIT 1').first();
+    acceptances = true;
+  } catch (e) {
+    console.error('santé, table acceptation :', e.message);
   }
   try {
     await loadCatalog(env);
@@ -991,7 +1000,7 @@ async function health(env) {
   } catch (e) {
     console.error('santé, catalogue :', e.message);
   }
-  const ok = documents && Boolean(heartbeat) && Date.now() - new Date(heartbeat).getTime() < HEARTBEAT_MAX_MS;
+  const ok = documents && acceptances && Boolean(heartbeat) && Date.now() - new Date(heartbeat).getTime() < HEARTBEAT_MAX_MS;
   // banque, telephone: the secrets MENTIONS_BANQUE and TELEPHONE_EMETTEUR are set, without their values. identite: the
   // issuer's identity of wrangler.toml, [vars.ISSUER], has its name, company and legal line. The probe of scripts/deploy
   // refuses a deployment without them.

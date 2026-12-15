@@ -191,6 +191,23 @@ check('santé : les secrets des coordonnées, sans leur valeur', j.banque === fa
   && (await (await call('/sante', { withEnv: { ...env, MENTIONS_BANQUE: 'IBAN FR00 0000 0000', TELEPHONE_EMETTEUR: '01 23 45 67 89' } })).json()).telephone === true);
 check('santé : l’identité de l’émetteur dite, sans ses valeurs', j.identite === true && !JSON.stringify(j).includes(ISSUER.name)
   && (await (await call('/sante', { withEnv: { ...env, ISSUER: undefined } })).json()).identite === false);
+// The acceptation table (2026-12-15) comes before the code that reads it: without it, /sante is 503, and a deployment made
+// before the migration fails its probe. A database of its own, with a fresh heartbeat: the table alone decides.
+const alone = new DatabaseSync(':memory:');
+alone.exec(readFileSync(new URL('../schema.sql', import.meta.url), 'utf8'));
+alone.prepare("INSERT INTO battement (nom, a) VALUES ('tache', ?)").run(new Date().toISOString());
+const aloneEnv = { ...env, DB: { prepare: (sql) => ({ first: async () => alone.prepare(sql).get() ?? null }) } };
+r = await call('/sante', { withEnv: aloneEnv });
+check('santé : table acceptation présente, même vide, 200', r.status === 200 && (await r.json()).ok === true, `${r.status}`);
+alone.exec('DROP TABLE acceptation');
+const healthLog = [];
+const consoleError = console.error;
+console.error = (...a) => { healthLog.push(a.join(' ')); };
+r = await call('/sante', { withEnv: aloneEnv });
+console.error = consoleError;
+const missing = await r.json();
+check('santé : table acceptation absente, 503, la cause au log', r.status === 503 && missing.ok === false && Boolean(missing.battement)
+  && missing.documents === true && healthLog.some((l) => l.startsWith('santé, table acceptation :')), `${r.status} ${healthLog.join(' | ')}`);
 db.prepare("UPDATE battement SET a = ? WHERE nom = 'tache'").run(new Date(Date.now() - 41 * 60_000).toISOString());
 r = await call('/sante');
 check('santé : tâche muette depuis 41 minutes, 503', r.status === 503 && (await r.json()).ok === false);
