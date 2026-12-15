@@ -273,6 +273,8 @@ export default (id) => ({
     note: 'Record the acceptance',
     date: 'Date of acceptance',
     origin: 'Origin',
+    // First option of the select, without a value: "required" asks for a choice, none is made by default.
+    chooseOrigin: 'Choose the origin',
     // By the code kept in the database (src/acceptance.js, ORIGINS).
     origins: {
       reunion: 'meeting',

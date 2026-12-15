@@ -453,6 +453,7 @@ ${preview ? '' : dialog(agreement)}${link ? signaturePanel(link, o, offer) : iss
       + `<dl class="resume-mesures"><div><dt>${P.acceptance.version}</dt><dd>${versionLine(o, o.version || 1)}</dd></div></dl>`
       + `<label for="a-date">${P.acceptance.date}</label><div class="ligne"><input id="a-date" name="a" type="date" min="${esc(firstIssue(o) || '')}" max="${today}" value="${today}" required></div>`
       + `<label for="a-origine">${P.acceptance.origin}</label><div class="ligne"><select id="a-origine" name="origine" required>`
+      + `<option value="">${P.acceptance.chooseOrigin}</option>`
       + ORIGINS.map((k) => `<option value="${k}">${esc(originOf(k))}</option>`).join('') + '</select></div>'
       + `<label for="a-note">${P.acceptance.noteLabel}</label><div class="ligne"><input id="a-note" name="note" type="text" maxlength="${NOTE_MAX}" autocomplete="off" placeholder="${P.acceptance.noteOptional}">`
       + `<button type="submit" class="bouton">${P.acceptance.note}</button></div></form>\n`

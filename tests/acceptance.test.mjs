@@ -11,7 +11,7 @@ import { openSession } from '../src/sign-in.js';
 import { views } from '../src/views.js';
 import { locale } from '../src/i18n.js';
 import { remind, send } from '../src/notifications.js';
-import { todayParis, firstIssue } from '../src/acceptance.js';
+import { todayParis, firstIssue, canNote, parseNote } from '../src/acceptance.js';
 import { ISSUER } from './identity.mjs';
 
 // In-memory SQLite database with the real schema, and its D1-like adapter. Retention gets one of its own (§ 7): it
@@ -211,6 +211,8 @@ const clientBox = (h) => h.split('<div class="cadre-sig">').pop().split('</div>'
 const form = await read(`/suivi/${MARGE}`, { cookie: ckIssuer });
 check('fiche : formulaire « Noter l’accord », version en cours, dates bornées', form.includes(`action="/suivi/${MARGE}/acceptation"`)
   && form.includes('version 2 du') && !form.includes('name="version"') && form.includes('max="2026-10-25"') && form.includes('min="2026-10-20"'));
+check('fiche : l’origine à choisir, sans valeur par défaut', form.includes('<select id="a-origine" name="origine" required><option value="">Choisir l’origine</option><option value="reunion">'),
+  form.match(/<select id="a-origine"[^>]*>(<option[^>]*>[^<]*<\/option>){2}/)?.[0]);
 check('fiche : aujourd’hui par défaut, quatre origines, note facultative, effet annoncé', form.includes('value="2026-10-25"')
   && ['reunion', 'email', 'bon_de_commande', 'autre'].every((k) => form.includes(`<option value="${k}"`)) && form.includes('name="note"')
   && form.includes('>Noter l’accord</button>') && form.includes(`La page du client affichera «${F}Devis accepté${F}», sans e-mail à personne. Les relances s’arrêtent.`));
@@ -244,12 +246,14 @@ for (const a of ['24/10/2026', '2026-10-24T09:00', '2026-13-01', '']) unreadable
 unreadable.push(await tryNote({ origine: 'reunion' }));
 const redirectOrigin = await tryNote({ ...YES, origine: 'salon' });
 const noOrigin = await tryNote({ a: '2026-10-24' });
+const emptyOrigin = await tryNote({ ...YES, origine: '' }); // the first option, "Choisir l’origine", has no value
 const redirectOld = await tryNote({ ...YES, a: '2021-10-24' });
 const eve = await tryNote({ ...YES, a: '2026-10-19' });
 check('noter : date future refusée', redirectFuture.endsWith('erreur=acceptation-date'), redirectFuture);
 check('noter : date illisible refusée', redirectBad.endsWith('erreur=acceptation-date') && unreadable.every((x) => x.endsWith('erreur=acceptation-date')),
   [redirectBad, ...unreadable].join(' '));
-check('noter : origine inconnue refusée', redirectOrigin.endsWith('erreur=acceptation-origine') && noOrigin.endsWith('erreur=acceptation-origine'), redirectOrigin);
+check('noter : origine inconnue, absente ou vide refusée', redirectOrigin.endsWith('erreur=acceptation-origine') && noOrigin.endsWith('erreur=acceptation-origine')
+  && emptyOrigin.endsWith('erreur=acceptation-origine'), `${redirectOrigin} ${noOrigin} ${emptyOrigin}`);
 check('noter : date avant la première émission refusée', redirectOld.endsWith('erreur=acceptation-date') && eve.endsWith('erreur=acceptation-date'), redirectOld);
 check('noter : rien d’écrit après une saisie fausse', !rowOf(MARGE) && count('acceptation') === n0);
 const datePage = await read(`/suivi/${MARGE}?erreur=acceptation-date`, { cookie: ckIssuer });
@@ -257,6 +261,7 @@ const dateEnglish = await read(`/suivi/${MARGE}?erreur=acceptation-date`, { cook
 const statePage = await read(`/suivi/${MARGE}?erreur=acceptation-etat`, { cookie: ckIssuer });
 check('fiche : la cause du refus en tête', datePage.includes('<p class="refus" role="alert">Date du oui illisible, dans le futur, ou avant la première émission du devis.</p>')
   && dateEnglish.includes('<p class="refus" role="alert">Date of acceptance unreadable, in the future, or before the quote was first issued.</p>')
+  && dateEnglish.includes('<option value="">Choose the origin</option><option value="reunion">')
   && statePage.includes(`<p class="refus" role="alert">Accord impossible sur cette page${F}: déjà signé ou accepté, ou ce n’est pas la page du signataire d’un devis.</p>`));
 
 // 8d. The issuer's session through Google, from the site: anything else is refused
@@ -318,6 +323,14 @@ check('aujourd’hui : heure de Paris, pas UTC', todayParis(new Date('2026-10-25
   && todayParis(new Date('2026-12-31T23:30:00Z')) === '2027-01-01' && todayParis(new Date('2026-10-25T21:30:00Z')) === '2026-10-25');
 check('première émission : la première version avant la date d’émission', firstIssue({ emis: '24/11/2026', versions: [{ version: 1, emis: '20/10/2026' }] }) === '2026-10-20'
   && firstIssue({ emis: '20/10/2026' }) === '2026-10-20' && firstIssue({}) === null);
+// Without its today, parseNote takes today in Paris: the date of the yes keeps its upper bound (2026-10-25 here).
+const issued = { numero: '209999-1', emis: '20/10/2026' };
+check('date du oui sans « today » : aujourd’hui à Paris, demain refusé', parseNote({ a: '2026-10-26', origine: 'reunion' }, issued).erreur === 'date'
+  && parseNote({ a: '2026-10-25', origine: 'reunion' }, issued).a === '2026-10-25', JSON.stringify(parseNote({ a: '2026-10-26', origine: 'reunion' }, issued)));
+// No form on a quote whose first issue is unreadable in the catalog: no date of the yes could pass.
+check('page qui prend un accord : première émission lisible exigée', canNote({ jeton: MARGE }, issued)
+  && !canNote({ jeton: MARGE }, { ...issued, emis: '2026-10-20' }) && !canNote({ jeton: MARGE }, { ...issued, emis: '' })
+  && !canNote({ jeton: MARGE }, { ...issued, versions: [{ version: 1, emis: 'octobre 2026' }] }));
 
 // 8g. A quote declined in Documenso: the acceptance is noted over the refusal, then withdrawn, after a confirmation page,
 // and the refusal comes back

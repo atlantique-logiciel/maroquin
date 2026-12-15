@@ -23,10 +23,11 @@ export function firstIssue(o) {
 }
 
 // The signer's page of a numbered quote: never an agreement, signed in Documenso by both sides, nor a reader's or a
-// co-signer's page, nor a withdrawn page. Not signed in Documenso, not accepted yet. A declined quote can still take one:
-// the latest yes wins, and withdrawing it brings the refusal back.
+// co-signer's page, nor a withdrawn page. A readable first issue in the catalog, without which no date of the yes could
+// pass. Not signed in Documenso, not accepted yet: one acceptance per document. A declined quote can still take one: a
+// noted yes wins over any refusal, and withdrawing it brings the refusal back.
 export const canNote = (d, o) => Boolean(d && o?.numero) && !isAgreement(o) && !d.page_signataire && !d.retire_le
-  && d.signature_statut !== 'signe' && !d.acceptation_a;
+  && Boolean(firstIssue(o)) && d.signature_statut !== 'signe' && !d.acceptation_a;
 
 // "2026-10-24", and a day of the calendar: neither "2026-02-30" nor "2026-13-01".
 function isDay(x) {
@@ -38,9 +39,10 @@ function isDay(x) {
 }
 
 // The fields of the form, { a, origine, note }: what to record, or the cause of the refusal. The date goes from the first
-// issue to today (todayParis); without a known first issue, no date passes. The note loses its control characters and
-// doubled spaces, then keeps 200 characters at most, cut by character, never in the middle of an emoji (clean, worker.js).
-export function parseNote({ a, origine, note } = {}, o, today) {
+// issue to today, Paris time, by default the day of the call; without a known first issue, no date passes. In the note,
+// control characters become spaces, runs of spaces become one, the ends are trimmed, then it keeps 200 characters at
+// most, cut by character, never in the middle of an emoji (clean, worker.js).
+export function parseNote({ a, origine, note } = {}, o, today = todayParis()) {
   const day = String(a ?? '');
   const first = firstIssue(o);
   if (!isDay(day) || !first || day < first || day > today) return { erreur: 'date' };
