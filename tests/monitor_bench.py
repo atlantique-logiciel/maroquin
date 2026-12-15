@@ -76,10 +76,11 @@ PAUL = page('paulplan0001', 'Paul Martin — planning', 'planning', accepted='20
 out = run([LEA], recipient('leamarge0001', 'SIGNED', 'COMPLETED', TWO_HOURS_AGO))
 check('accepté puis signé dans Documenso : alerte à part', 'maroquin/apres-accord' in out and 'maroquin/signature-perdue' not in out, sorted(out))
 subject, finding, lines, action = out.get('maroquin/apres-accord', (None, None, None, None))
-check('alerte après l’accord : sujet, constat et action du design, une ligne datée par page',
+check('alerte après l’accord : sujet et constat du design, action avec ses deux sorties, une ligne datée par page',
       subject == 'Maroquin\u202f: signature après l’accord'
       and finding == 'Documenso a recueilli une signature ou un refus après l’accord noté\u202f: le maroquin l’ignore, la page reste acceptée.'
-      and action == '→ voir avec le client, puis retirer l’accord noté s’il le faut'
+      and action == '→ signature à garder\u202f: retirer l’accord noté, le maroquin range la signature et ses avis sous 15 minutes. '
+                    'Refus avec un accord maintenu\u202f: retirer l’accord, puis le noter de nouveau.'
       and lines == ['Léa Martin — marge : signé chez Documenso le 26/10/2026 à 8\xa0h\xa000, enveloppe envelope_leamarge0001, accord du 24/10/2026'],
       lines)
 

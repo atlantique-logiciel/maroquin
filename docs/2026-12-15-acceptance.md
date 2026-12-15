@@ -90,5 +90,7 @@ Noting an acceptance changes a page that the client reads: the issuer's Google a
 - The issuer alone vouches for a noted yes: no trace from the client, no sealed PDF. The PDF stays the quote as issued.
 - An acceptance does not close the Documenso envelope: it stays open until the quote's validity ends, hence the freeze and the alert.
 - A signature made in Documenso before the acceptance, but not yet stored, is frozen out too, and reported under `maroquin/apres-accord`.
-- After a withdrawal, the 15-minute task stores what Documenso holds: a signature or a refusal made meanwhile, on pages less than 120 days old.
+- That alert stays open as long as the acceptance stands. A signature to keep: withdraw the noted acceptance.
+- A refusal, with the acceptance kept: withdraw the acceptance, wait for the refusal's notice, then note the acceptance again. Noted again before the catch-up, the refusal stays out and the alert open.
+- After a withdrawal, the 15-minute catch-up stores what Documenso holds, with its usual notices: the issuer's notice, and the client's thank-you after a signature. Pages less than 120 days old only.
 - An acceptance noted during a reissue, after its first new envelope, does not stop its resume.
