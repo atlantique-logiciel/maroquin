@@ -1,8 +1,8 @@
 // Acceptance of a quote noted by the issuer (2026-12-15, lot A): the acceptation table, the accepted state on the client's
 // pages, reminders and retention; then the issuer's form on the tracking detail page, its withdrawal and the tracking
-// state. Whole Worker, in-memory SQLite database with the real schema (node:sqlite), simulated OCI. Sections 1 to 7 write
-// the acceptance straight into its table: one row on the signer's page, for the whole document. Section 8 goes through
-// the issuer's routes.
+// state. Whole Worker, in-memory SQLite database with the real schema (node:sqlite), simulated OCI and Documenso. Sections 1
+// to 7 write the acceptance straight into its table: one row on the signer's page, for the whole document. Section 8 goes
+// through the issuer's routes. Section 9: Documenso after the acceptance, through the webhook and the 15-minute catch-up.
 import './clock.mjs';
 import { DOCS } from './documents.mjs';
 import { DatabaseSync } from 'node:sqlite';
@@ -52,11 +52,20 @@ const ALGO = { name: 'RSASSA-PKCS1-v1_5', modulusLength: 2048, publicExponent: n
 const keyPair = await crypto.subtle.generateKey(ALGO, true, ['sign', 'verify']);
 const pem = `-----BEGIN PRIVATE KEY-----\n${Buffer.from(await crypto.subtle.exportKey('pkcs8', keyPair.privateKey)).toString('base64')}\n-----END PRIVATE KEY-----`;
 const emails = [];
+// Documenso (§ 9): the envelope the Worker reads back, as the last webhook left it; every read noted, for the catch-up.
+const documenso = new Map();
+const reads = [];
 globalThis.fetch = async (url, init = {}) => {
   const u = String(url);
   if (u.endsWith('/actions/submitEmail')) {
     emails.push(JSON.parse(new TextDecoder().decode(init.body)));
     return new Response(JSON.stringify({ messageId: `${emails.length}.essai@example.org`, envelopeId: 'E' }));
+  }
+  const envelope = u.match(/^https:\/\/parapheur\.example\/api\/v2\/envelope\/(envelope_\w+)$/);
+  if (envelope) {
+    reads.push(envelope[1]);
+    return documenso.has(envelope[1]) ? new Response(JSON.stringify(documenso.get(envelope[1])))
+      : new Response('{"message":"Envelope not found"}', { status: 404 });
   }
   throw new Error(`appel inattendu : ${u}`);
 };
@@ -64,7 +73,7 @@ globalThis.fetch = async (url, init = {}) => {
 const env = {
   ISSUER,
   DB, DOCS, ASSETS: { fetch: async () => new Response('', { status: 404 }) },
-  SESSION_SECRET: 'secret-de-test', ACCES_AUTORISES: 'emetteur@example.com',
+  SESSION_SECRET: 'secret-de-test', ACCES_AUTORISES: 'emetteur@example.com', DOCUMENSO_SECRET: 'secret-webhook',
   DOCUMENSO_URL: 'https://parapheur.example/api/v2', DOCUMENSO_API: 'api_test',
   OCI_CLE: pem, OCI_REGION: 'eu-paris-1', OCI_TENANCY: 't', OCI_UTILISATEUR: 'u', OCI_EMPREINTE: 'e', OCI_COMPARTIMENT: 'c',
   EXPEDITEUR: 'maroquin@example.org', EXPEDITEUR_NOM: 'Camille Martin', REPONSE_A: 'issuer@example.org',
@@ -72,7 +81,7 @@ const env = {
   AVIS_A: 'issuer@example.org', AVIS_CLIENTS: 'oui',
 };
 const V = views(locale('fr', env));
-const { default: worker, eraseExpiredRecords } = await import('../src/worker.js');
+const { default: worker, eraseExpiredRecords, reconcile } = await import('../src/worker.js');
 const ORIGIN = 'https://maroquin.example.org';
 async function call(path, { method = 'GET', content, cookie, requestHeaders = {} } = {}) {
   const pending = [];
@@ -359,6 +368,91 @@ check('fiche échue puis acceptée : le bloc « Signature » ne dit plus « éch
 const css = readFileSync(new URL('../public/ecrin.css', import.meta.url), 'utf8');
 check('feuille de style : le choix de l’origine comme les champs, les champs de l’accord espacés', css.includes('.formulaire input, .formulaire select {')
   && css.includes('.formulaire input:focus, .formulaire select:focus {') && css.includes('.formulaire.noter-accord label { margin-top: .7rem; }'));
+
+// 9. An acceptance freezes the state: a signature or a refusal that Documenso reports after it is ignored, logged, without
+// a notification, and the 15-minute catch-up no longer rereads the envelopes of an accepted quote. 209901-11, accepted on
+// 2026-10-20 (§ 2), signs in Documenso; on 209902-23, accepted on 2026-10-24 (§ 8e), the co-signer then the signer
+// decline; 209903-32, accepted with a single signer, declines. Documenso consistent with its webhooks, as in
+// tests/refusal.test.mjs: the Worker reads the envelope back.
+const webhook = async (event, envelopeId, recipients) => {
+  documenso.set(envelopeId, { id: envelopeId, status: { DOCUMENT_COMPLETED: 'COMPLETED', DOCUMENT_REJECTED: 'REJECTED' }[event] || 'PENDING',
+    recipients: recipients.map((x) => ({ role: 'SIGNER', ...x })) });
+  const r = await call('/api/documenso', { method: 'POST', requestHeaders: { 'x-documenso-secret': 'secret-webhook' },
+    content: JSON.stringify({ event, payload: { envelopeId } }) });
+  return { status: r.status, ...(await r.json()) };
+};
+const SINGLE = 'jetonregistreseul001';
+page(SINGLE, 'Nina Roux — registre', 'registre', { lien: 'https://parapheur.example/sign/registreseul1', pdf: '/f/x/Devis-209903-32.pdf', email: 'nina@example.com' });
+accept(SINGLE, '2026-10-21');
+const logged = [];
+const consoleError = console.error;
+console.error = (...a) => { logged.push(a.join(' ')); };
+const avisBefore = count('avis'), emailsBefore = emails.length;
+
+// 9a. A signature after the acceptance: nothing stored, nothing sent, the page still accepted
+const hook = await webhook('DOCUMENT_COMPLETED', 'envelope_accordoui0001',
+  [{ email: 'hugo@example.com', token: 'accordtok0001', signingStatus: 'SIGNED', signedAt: '2026-10-25T07:30:00Z' }]);
+const sigRow = db.prepare('SELECT * FROM signature WHERE jeton = ?').get('jetondevisaccord0001');
+const avisSigne = db.prepare("SELECT cle FROM avis WHERE fil = ? AND type IN ('signe', 'confirme')").get('jetondevisaccord0001');
+const acceptedPage = await read('/o/jetondevisaccord0001', { cookie: ckH });
+check('Documenso après l’accord : signature ignorée', hook.maj === 0 && !sigRow && !avisSigne && acceptedPage.includes('Accord du'), JSON.stringify(hook));
+
+// 9b. Refusals after the acceptance: the co-signer's, then the signer's, which would close the document; a single signer's
+const hookRefus = await webhook('DOCUMENT_REJECTED', 'envelope_margenon0002',
+  [{ email: 'olivier@example.com', token: 'margetoken02', signingStatus: 'REJECTED', signedAt: '2026-10-25T07:40:00Z', rejectionReason: 'Budget reporté' }]);
+const refusRow = db.prepare('SELECT * FROM signature WHERE jeton = ?').get(MARGE);
+const refuseLe = db.prepare('SELECT refuse_le FROM destinataire WHERE jeton = ?').get('jetonmargecosign0001').refuse_le;
+check('Documenso après l’accord : refus ignoré', hookRefus.maj === 0 && !refusRow && !refuseLe, JSON.stringify(hookRefus));
+const hookSigner = await webhook('DOCUMENT_REJECTED', 'envelope_margenon0001',
+  [{ email: 'lea@example.com', token: 'margetoken01', signingStatus: 'REJECTED', signedAt: '2026-10-25T07:45:00Z' }]);
+const hookAlone = await webhook('DOCUMENT_REJECTED', 'envelope_registrenon01',
+  [{ email: 'nina@example.com', token: 'registreseul1', signingStatus: 'REJECTED', signedAt: '2026-10-25T07:50:00Z' }]);
+const refusals = db.prepare('SELECT COUNT(*) AS n FROM destinataire WHERE COALESCE(page_signataire, jeton) IN (?, ?) AND refuse_le IS NOT NULL').get(MARGE, SINGLE).n;
+const rows = db.prepare('SELECT COUNT(*) AS n FROM signature WHERE jeton IN (?, ?)').get(MARGE, SINGLE).n;
+const frozenPages = [await read(`/o/${MARGE}`), await read('/o/jetonmargecosign0001'), await read(`/o/${SINGLE}`)];
+check('Documenso après l’accord : refus du signataire et d’un signataire seul, ignorés aussi', hookSigner.maj === 0 && hookAlone.maj === 0
+  && refusals === 0 && rows === 0 && frozenPages.every((h) => h.includes('Accord du') && status(h) === 'Accepté'),
+  `${JSON.stringify(hookSigner)} ${JSON.stringify(hookAlone)} ${refusals} ${rows}`);
+check('Documenso après l’accord : aucun avis, aucun e-mail', count('avis') === avisBefore && emails.length === emailsBefore,
+  `${count('avis') - avisBefore} ${emails.length - emailsBefore}`);
+console.error = consoleError;
+check('Documenso après l’accord : une ligne de log par événement, statut, enveloppe, date de l’accord', JSON.stringify(logged) === JSON.stringify([
+  'signe sur envelope_accordoui0001 ignoré : devis accepté le 2026-10-20',
+  'refuse sur envelope_margenon0002 ignoré : devis accepté le 2026-10-24',
+  'refuse sur envelope_margenon0001 ignoré : devis accepté le 2026-10-24',
+  'refuse sur envelope_registrenon01 ignoré : devis accepté le 2026-10-21']), logged.join(' | '));
+
+// 9c. The catch-up: never the envelopes of an accepted quote, the signer's or the co-signer's, even signed in Documenso
+// after the acceptance; a pending quote's, as before. The acceptance withdrawn, Documenso's signature comes in.
+const RATTRAP = 'jetondevisrattrap001';
+page(RATTRAP, 'Rémi Blanc — devis', 'devis', { lien: 'https://parapheur.example/sign/rattrapsig01', pdf: '/f/x/Devis-209902-26.pdf',
+  email: 'remi@example.com', enveloppe: 'envelope_rattrapsig01' });
+page('jetondevisrattrap002', 'Sara Lefèvre — devis', 'devis', { lien: 'https://parapheur.example/sign/rattrapcos01', pdf: '/f/x/Devis-209902-26.pdf',
+  email: 'sara@example.com', enveloppe: 'envelope_rattrapcos01', page_signataire: RATTRAP, cosigne: 1 });
+page('jetonagendaattente01', 'Marc Dupont — agenda', 'lienagenda', { lien: 'https://parapheur.example/sign/agendatente1', pdf: '/f/x/Devis-209903-33.pdf',
+  email: 'marc.dupont@example.com', enveloppe: 'envelope_agendatente01' });
+accept(RATTRAP, '2026-10-22', { version: 2 });
+const signerOf = (email, token, signingStatus, x = {}) => ({ role: 'SIGNER', email, token, signingStatus, ...x });
+documenso.set('envelope_rattrapsig01', { id: 'envelope_rattrapsig01', status: 'COMPLETED',
+  recipients: [signerOf('remi@example.com', 'rattrapsig01', 'SIGNED', { signedAt: '2026-10-25T07:00:00Z' })] });
+documenso.set('envelope_rattrapcos01', { id: 'envelope_rattrapcos01', status: 'PENDING', recipients: [signerOf('sara@example.com', 'rattrapcos01', 'NOT_SIGNED')] });
+documenso.set('envelope_agendatente01', { id: 'envelope_agendatente01', status: 'PENDING',
+  recipients: [signerOf('marc.dupont@example.com', 'agendatente1', 'NOT_SIGNED')] });
+const catchUp = async () => {
+  reads.length = 0;
+  const pending = [];
+  await reconcile(env, { waitUntil: (p) => pending.push(p) });
+  await Promise.allSettled(pending);
+};
+await catchUp();
+const envelopeReads = reads.filter((x) => x === 'envelope_rattrapsig01' || x === 'envelope_rattrapcos01').length;
+check('rattrapage : enveloppe d’un devis accepté jamais relue', envelopeReads === 0, reads.join(', '));
+check('rattrapage : enveloppe d’un devis en attente relue, témoin', reads.filter((x) => x === 'envelope_agendatente01').length === 1, reads.join(', '));
+await withdrawOn(RATTRAP, { etape: 'retirer' });
+await catchUp();
+const caught = db.prepare('SELECT statut, enveloppe FROM signature WHERE jeton = ?').get(RATTRAP);
+check('rattrapage : accord retiré, la signature de Documenso rangée', !rowOf(RATTRAP) && caught?.statut === 'signe' && caught.enveloppe === 'envelope_rattrapsig01',
+  JSON.stringify(caught));
 
 console.log(failures ? `${failures} échec(s)` : 'tous les cas passent');
 process.exit(failures ? 1 : 0);

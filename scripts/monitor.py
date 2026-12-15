@@ -2,12 +2,15 @@
 """Daily monitoring of Maroquin and the signing server, set up on 2026-10-20 (Maroquin review of 2026-10-19).
 
 Started by maroquin-veille.timer, every day at 07:40. Read-only everywhere: the Maroquin D1 database, and the signing
-server's database, over SSH, in a read-only transaction. Four discrepancies, each with its own alert episode
+server's database, over SSH, in a read-only transaction. Five discrepancies, each with its own alert episode
 (~/bin/alerte: an email to the issuer, one thread per episode, nothing more while it stays open, ✅ at the first
 clean run):
 - maroquin/signature-perdue: a signer signed or declined in Documenso more than an hour ago, and their page has
   no `signature` row: webhook lost, and the 15-minute catch-up down;
 - maroquin/lien-mort: the page of a document still to be signed leads to an envelope that is missing or deleted;
+- maroquin/apres-accord: a quote accepted in Maroquin (table `acceptation`) is signed, declined or closed in Documenso,
+  with no `signature` row: the Worker ignores Documenso after an acceptance, the page stays accepted. An accepted page
+  never counts in the two discrepancies above;
 - maroquin/avis-epuises: a notification failed five times, it will no longer be sent;
 - maroquin/webhook: the team's webhook is disabled, targets an address other than Maroquin, or calls have
   failed since the previous run.
@@ -61,6 +64,12 @@ SELECT json_build_object(
 );
 COMMIT;
 '''
+
+# The signers' pages, with their signature or refusal in the database and their acceptance (2026-12-15), both carried by
+# the signer's page for the whole document. Also run by tests/monitor_bench.py, on schema.sql.
+PAGES_SQL = ('SELECT d.jeton, d.nom, d.offre, d.lien, d.lien_securite, d.lien_bi, s.statut, x.a AS accepte FROM destinataire d '
+             'LEFT JOIN signature s ON s.jeton = d.jeton LEFT JOIN acceptation x ON x.jeton = d.jeton '
+             'WHERE d.page_signataire IS NULL AND d.retire_le IS NULL')
 
 
 def now():
@@ -127,7 +136,7 @@ def discrepancies(pages, notifications, signing_server, since, t, expired=frozen
     """{episode key: (subject, finding, lines, action)} of the day's discrepancies; empty if all is well."""
     output = {}
     by_token = {r['token']: r for r in signing_server['destinataires'] if r.get('token')}
-    lost, dead = [], []
+    lost, dead, after = [], [], []
     for p in pages:
         link = p.get('lien') or (p.get('lien_securite') if p.get('offre') == 'securite' else
                                  p.get('lien_bi') if p.get('offre') == 'bi' else None)
@@ -137,7 +146,8 @@ def discrepancies(pages, notifications, signing_server, since, t, expired=frozen
         name = p.get('nom') or '?'
         r = by_token.get(token)
         if r is None or r.get('supprimee') or r['etat'] in ('CANCELLED', 'DRAFT'):
-            if p.get('offre') not in expired:  # expired quote: its envelope may be closed, the page says so
+            # Expired quote: its envelope may be closed, the page says so. Accepted quote: it no longer needs one.
+            if p.get('offre') not in expired and not p.get('accepte'):
                 state = 'introuvable' if r is None else 'supprimée' if r.get('supprimee') else f"à l’état {r['etat']}"
                 dead.append(f"{name} : enveloppe {state}" + (f", {r['enveloppe']}" if r else ''))
             continue
@@ -150,7 +160,13 @@ def discrepancies(pages, notifications, signing_server, since, t, expired=frozen
         else:
             continue
         when = instant(r.get('signe_le')) or instant(r.get('modifiee'))
-        if when and t - when > DELAY:
+        if p.get('accepte'):
+            # Accepted in Maroquin (2026-12-15): the Worker ignores Documenso from then on, no catch-up to wait for. The
+            # acceptance's date: AAAA-MM-JJ, or an instant, read as its day in Paris.
+            on = f" le {fr_date(when.isoformat())}" if when else ''
+            after.append(f"{name} : {what}{on}, enveloppe {r['enveloppe']}, "
+                         f"accord du {instant(p['accepte']).astimezone(PARIS):%d/%m/%Y}")
+        elif when and t - when > DELAY:
             lost.append(f"{name} : {what} le {fr_date(when.isoformat())}, enveloppe {r['enveloppe']}")
     if lost:
         output['maroquin/signature-perdue'] = (
@@ -163,6 +179,11 @@ def discrepancies(pages, notifications, signing_server, since, t, expired=frozen
             'Maroquin : lien de signature mort',
             'La page d’un document encore à signer mène à une enveloppe qui n’existe plus : « Signer ici » échoue.',
             dead, '→ poser le lien de l’enveloppe en cours sur la page, en base')
+    if after:
+        output['maroquin/apres-accord'] = (
+            'Maroquin : signature après l’accord',
+            'Documenso a recueilli une signature ou un refus après l’accord noté : le maroquin l’ignore, la page reste acceptée.',
+            after, '→ voir avec le client, puis retirer l’accord noté s’il le faut')
     if notifications:
         output['maroquin/avis-epuises'] = (
             'Maroquin : avis jamais partis',
@@ -204,7 +225,7 @@ def beat():
                    check=True, capture_output=True, text=True, timeout=60)
 
 
-KEYS = ('maroquin/signature-perdue', 'maroquin/lien-mort', 'maroquin/avis-epuises', 'maroquin/webhook')
+KEYS = ('maroquin/signature-perdue', 'maroquin/lien-mort', 'maroquin/apres-accord', 'maroquin/avis-epuises', 'maroquin/webhook')
 
 
 def main():
@@ -217,8 +238,7 @@ def main():
     except (OSError, ValueError):
         previous = {}
     since = instant(previous.get('passage')) or t - dt.timedelta(hours=26)
-    pages = read_d1('SELECT d.jeton, d.nom, d.offre, d.lien, d.lien_securite, d.lien_bi, s.statut FROM destinataire d '
-                    'LEFT JOIN signature s ON s.jeton = d.jeton WHERE d.page_signataire IS NULL AND d.retire_le IS NULL')
+    pages = read_d1(PAGES_SQL)
     # A notification abandoned for lack of purpose (abandonne_le, src/notifications.js) is not a failure: the monitoring run ignores it.
     notifications = read_d1('SELECT cle, type, jeton, essais, prevu_le FROM avis WHERE envoye_le IS NULL AND essais >= 5 AND abandonne_le IS NULL')
     signing_server = read_signing_server()

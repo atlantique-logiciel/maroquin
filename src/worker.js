@@ -867,8 +867,8 @@ async function documensoWebhook(request, env, ctx) {
 
 // Signatures and refusals of an envelope read from Documenso, for the webhook as for the 15-minute task. The issuer, when
 // the document is signed by both sides, is stored per envelope, never on a page; each client, on the page that carries
-// their link. A client signed or declined with no page: notification to the issuer, once per envelope. Returns the number
-// of rows stored.
+// their link. A client signed or declined with no page: notification to the issuer, once per envelope. An accepted quote:
+// nothing, the acceptance freezes it. Returns the number of rows stored.
 async function storeEnvelope(env, ctx, id, x) {
   let updated = 0;
   let issuerNew = false;
@@ -899,6 +899,14 @@ async function storeEnvelope(env, ctx, id, x) {
       // Several possible signers (2026-11-27): the signature is stored on the group, the signer's page,
       // along with the page that signed. Only one: as before, on their page.
       const grp = pg.cosigne && pg.page_signataire ? pg.page_signataire : pg.jeton;
+      // An acceptance freezes the document (2026-12-15): a signature or a refusal reported after it is ignored, before
+      // any write and without a notification, and logged; the daily monitoring run reports it to the issuer. Read on the
+      // signer's page, as everywhere else.
+      const accepted = await env.DB.prepare('SELECT a FROM acceptation WHERE jeton = ?').bind(pg.page_signataire || pg.jeton).first();
+      if (accepted) {
+        console.error(`${status} sur ${id} ignoré : devis accepté le ${accepted.a}`);
+        continue;
+      }
       const signers = await signersOf(env, grp);
       const several = signers.length > 1;
       const reason = r.rejectionReason ? String(r.rejectionReason).slice(0, 500) : null;
@@ -940,14 +948,16 @@ async function storeEnvelope(env, ctx, id, x) {
 
 // Webhook catch-up (review of 2026-10-19): Documenso retries it three times within a few seconds, then gives up.
 // Every 15 minutes, each envelope of a signer's page still without a signature or refusal in the database is reread from
-// Documenso, and stored as by the webhook. Pages less than 120 days old: an envelope expires after 90.
+// Documenso, and stored as by the webhook. Pages less than 120 days old: an envelope expires after 90. Never the envelopes
+// of an accepted quote (2026-12-15): the acceptance freezes it.
 const RECONCILIATION_MS = 120 * 86400_000;
 export async function reconcile(env, ctx, now = new Date()) {
   if (!documensoReady(env)) return 0;
   const envelopes = (await env.DB.prepare(
     `SELECT DISTINCT d.enveloppe FROM destinataire d LEFT JOIN signature s ON s.jeton = COALESCE(d.page_signataire, d.jeton)
+            LEFT JOIN acceptation x ON x.jeton = COALESCE(d.page_signataire, d.jeton)
       WHERE d.enveloppe IS NOT NULL AND (d.page_signataire IS NULL OR d.cosigne = 1) AND d.refuse_le IS NULL AND d.retire_le IS NULL
-        AND s.jeton IS NULL AND d.cree_le > ?`,
+        AND s.jeton IS NULL AND x.jeton IS NULL AND d.cree_le > ?`,
   ).bind(new Date(now.getTime() - RECONCILIATION_MS).toISOString()).all()).results;
   let updated = 0;
   for (const { enveloppe: envelope } of envelopes) {
