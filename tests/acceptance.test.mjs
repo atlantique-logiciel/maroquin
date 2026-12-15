@@ -263,6 +263,13 @@ check('fiche : la cause du refus en tête', datePage.includes('<p class="refus" 
   && dateEnglish.includes('<p class="refus" role="alert">Date of acceptance unreadable, in the future, or before the quote was first issued.</p>')
   && dateEnglish.includes('<option value="">Choose the origin</option><option value="reunion">')
   && statePage.includes(`<p class="refus" role="alert">Accord impossible sur cette page${F}: déjà signé ou accepté, ou ce n’est pas la page du signataire d’un devis.</p>`));
+// Only the texts' own keys name a cause (Object.hasOwn): an inherited name, such as constructor, shows no error.
+const inherited = [];
+for (const cause of ['constructor', 'acceptation-constructor', '__proto__', 'acceptation-toString']) {
+  const r = await call(`/suivi/${MARGE}?erreur=${cause}`, { cookie: ckIssuer });
+  inherited.push(`${r.status}${(await text(r)).includes('<p class="refus"') ? ' avec erreur' : ''}`);
+}
+check('fiche : ?erreur=constructor et autres noms hérités, aucun texte d’erreur', inherited.every((x) => x === '200'), inherited.join(' '));
 
 // 8d. The issuer's session through Google, from the site: anything else is refused
 const crossSite = await noteOn(MARGE, YES, { origin: 'https://autre.example' });
@@ -357,6 +364,8 @@ const wClient = await withdrawOn(MARGE, { etape: 'retirer' }, { cookie: ckH });
 const wReader = await withdrawOn('jetonmargelecteur001', { etape: 'retirer' });
 check('retirer : autre origine, session de client, page de lecteur refusées', wCross.status === 403 && wClient.status === 403 && wReader.status === 404
   && Boolean(rowOf(MARGE)), `${wCross.status} ${wClient.status} ${wReader.status}`);
+const wCosigner = await withdrawOn('jetonmargecosign0001', { etape: 'retirer' });
+check('retirer : page du second signataire, 404, l’accord gardé', wCosigner.status === 404 && Boolean(rowOf(MARGE)), `${wCosigner.status}`);
 const done = await withdrawOn(CRM, { etape: 'retirer' });
 const afterRow = rowOf(CRM);
 const pageAfter = await read(`/o/${CRM}`);
