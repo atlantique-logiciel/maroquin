@@ -1,6 +1,7 @@
 """Test bench for scripts/maroquin reissue, outside production (2026-12-04): in-memory SQLite database on schema.sql,
 simulated Documenso, Indy, R2 upload and PDF tools, fictitious names. Failures injected at each step, then resumed by the
-same command. No network call: d1, lire_devis, pdf_du_devis, documenso, mettre_en_ligne, offre_en_ligne and subprocess are replaced.
+same command. Since 2026-12-15, reissue and cosign on an accepted quote too. No network call: d1, read_quote, pdf_of_quote,
+documenso, put_online, live_offer and subprocess are replaced.
 Usage: python3 -I tests/reissue_bench.py [scripts/maroquin]. Not part of npm test, which only reads tests/*.test.mjs."""
 import argparse, atexit, copy, hashlib, importlib.machinery, importlib.util, itertools, json, os, pathlib, shutil, sqlite3, sys, tempfile, types
 
@@ -37,7 +38,7 @@ class Fault(Exception):
 
 
 class World:
-    """Everything reissue touches outside its folder: database, envelopes, Indy, R2."""
+    """Everything reissue and cosign touch outside their folder: database, envelopes, Indy, R2."""
     def __init__(self, root, number, cosigners, readers, refusal=None):
         self.root, self.number = root, number
         self.db = sqlite3.connect(':memory:')
@@ -284,6 +285,54 @@ def scenario(title, cosigners, readers, faults=(), refusal=None, publication_cos
         return verify(world, m, cosigners, readers, title) and outcomes[-1] == 'fini'
 
 
+def check(name, ok, detail=''):
+    """One check of a scenario, printed like the scenarios: ✓ or ✗, its name, then what happened. Returns ok."""
+    print(f"{'✓' if ok else '✗'} {name}{' : ' + detail if detail else ''}")
+    return ok
+
+
+def attempt(world, command, a):
+    """One command on the bench's quote: how it ended, the envelopes it created, and whether it left everything as it was,
+    nothing written to the database and nothing recorded in etat.json: the same command then checks everything again."""
+    state_file = world.root / 'devis' / world.number / 'etat.json'
+    state, queries, known = state_file.read_bytes(), len(world.d1_requetes), set(world.envs)
+    try:
+        command(a)
+        message = 'fini'
+    except SystemExit as e:
+        message = f'arrêt : {e.code}'
+    writes = [u for u in world.d1_requetes[queries:] if not u.lstrip().upper().startswith('SELECT')]
+    return message, [k for k in world.envs if k not in known], not writes and state_file.read_bytes() == state
+
+
+def accepted_quote(cosigners, readers):
+    """Scenario « accepte » (2026-12-15): an acceptance noted on the signer's page freezes the quote. reissue, then cosign
+    with a new address: each one stops on the acceptance before any envelope."""
+    with tempfile.TemporaryDirectory() as t:
+        t = pathlib.Path(t)
+        root, home = t / 'repo', t / 'home'
+        root.mkdir(); home.mkdir()
+        number = '209912-99'
+        world = World(root, number, cosigners, readers)
+        world.db.execute("INSERT INTO acceptation (jeton, a, moyen, origine, version, enregistre_le) VALUES (?, '2026-10-20', 'note', 'reunion', 2, "
+                         "'2026-10-21T08:30:00Z')", (world.sig,))
+        world.db.commit()
+        annex = t / 'annexe-neuve.pdf'
+        annex.write_bytes(b'%PDF annexe neuve')
+        m = load(home)
+        world.plug(m)
+        message, envelopes, untouched = attempt(world, m.reissue, args(number, str(annex)))
+        stopped = message.startswith('arrêt') and untouched
+        first = check('réémission : refusée sur un devis accepté, aucune enveloppe', stopped and 'accepté le 20/10/2026' in message and not envelopes,
+                      f'{message} ; enveloppes créées : {len(envelopes)}')
+        message, envelopes, untouched = attempt(world, m.cosign, argparse.Namespace(number=number, signer='Fanny Tierce', email='fanny@example.com',
+                                                                                     role='Directrice financière', service='Finances'))
+        # On the acceptance itself: from 16/01/2027, the bench's validity date would stop cosign too, without an envelope.
+        stopped_cosign = message.startswith('arrêt') and untouched and 'accepté le 20/10/2026, aucun second signataire' in message
+        second = check('second signataire : refusé sur un devis accepté', stopped_cosign and not envelopes, f'{message} ; enveloppes créées : {len(envelopes)}')
+        return first and second
+
+
 COS2 = [('Bob Second', 'bob@example.com'), ('Carole Seconde', 'carole@example.com')]
 READERS = [('Dan Lecteur', 'dan@example.com'), ('Eve Lectrice', 'eve@example.com')]
 results = [
@@ -299,6 +348,7 @@ results = [
     scenario('publication.json et base en écart', COS2, READERS, publication_cos=COS2[:1], expected_stop='différents'),
     scenario('refus d’un second signataire en base', COS2, READERS, refusal=('bob@example.com', '2026-12-01T10:00:00Z'), expected_stop='refus de bob@example.com'),
     scenario('devis déjà signé', COS2, READERS, signature=True, expected_stop='signature ou refus en base'),
+    accepted_quote(COS2, READERS),
 ]
 print(f'{sum(results)} sur {len(results)} scénarios bons')
 sys.exit(0 if all(results) else 1)

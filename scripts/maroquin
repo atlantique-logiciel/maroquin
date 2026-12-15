@@ -610,11 +610,11 @@ def delete_old(old):
 def reissue(a):
     """Reissue of a quote published by the tool, after "Modifier le devis" (Edit the quote) in Indy: same number, next version.
     The page says "Version 2 du …, qui remplace celle du …" (Version 2 of …, which replaces the one of …), the replaced
-    version stays available as a PDF. Refused after a signature or a refusal. --same-version corrects without changing the
-    version, before anything is sent to the client. Order: new envelopes first, the signer's then each co-signer's, with
-    their expiry; then files, module and going live; then the switchover in the database; finally the old envelopes
-    deleted. Co-signers supported since 2026-12-11: each keeps their page, with a new envelope on the same files as the
-    signer."""
+    version stays available as a PDF. Refused after a signature, a refusal or an acceptance. --same-version corrects
+    without changing the version, before anything is sent to the client. Order: new envelopes first, the signer's then
+    each co-signer's, with their expiry; then files, module and going live; then the switchover in the database; finally
+    the old envelopes deleted. Co-signers supported since 2026-12-11: each keeps their page, with a new envelope on the
+    same files as the signer."""
     number = a.number
     folder = QUOTES / number
     if a.version_date:
@@ -652,12 +652,17 @@ def reissue(a):
     signers = ', '.join(f"'{x['jeton']}'" for x in [sig, *cosigners])
     signed = d1(f'SELECT statut FROM signature WHERE jeton IN ({signers})')
     refusal = [x['email'] for x in [sig, *cosigners] if x['refuse_le']]
+    # An acceptance, noted by the issuer or given online, is stored on the signer's page: it freezes the quote (2026-12-15).
+    accepted = d1(f"SELECT a FROM acceptation WHERE jeton = '{sig['jeton']}'")
     # Since 2026-10-30, a quote already read can be reissued too: the version says so, the old one stays available, replaced.
-    # Only a signature or a refusal stops it.
+    # Only a signature, a refusal or an acceptance stops it.
     if 'gardes' not in r and signed:
         stop(f'réémission refusée : signature ou refus en base. Le devis est clos : un devis neuf.')
     if 'gardes' not in r and refusal:
         stop(f"réémission refusée : refus de {', '.join(refusal)} en base, à regarder avant toute réémission.")
+    # Acceptance last: only a refusal can sit under it, and withdrawing the acceptance would not lift that refusal's stop.
+    if 'gardes' not in r and accepted:
+        stop(f"réémission refusée{F}: devis accepté le {day(accepted[0]['a'])}. Retirer d’abord l’accord noté dans le suivi, puis relancer la même commande.")
     if 'gardes' not in r:
         say(f'{visits} visite(s), {sign_ins} connexion(s) depuis la création : '
              + ('le devis reste à la même version (--same-version)' if a.same_version else 'nouvelle version, l’ancienne reste consultable'))
@@ -784,7 +789,7 @@ def cosign(a):
     """Possible co-signer of a published quote (2026-11-27): an envelope in their name on the live PDF, expiry at the
     quote's validity, then their page in the signer's group, with their link. A reader with the same address becomes a
     signer, their page kept. The first signature counts for the document. No email is sent: the reminder is sent from the
-    tracking page."""
+    tracking page. Refused on a signed, declined or accepted quote."""
     number = a.number
     folder = QUOTES / number
     if not (folder / 'publication.json').exists():
@@ -806,6 +811,10 @@ def cosign(a):
         stop(f'{email} signe déjà ce devis')
     if d1(f"SELECT COUNT(*) AS n FROM signature WHERE jeton = '{sig['jeton']}'")[0]['n']:
         stop(f'devis {number} : déjà signé ou refusé')
+    # An acceptance, on the signer's page, freezes the quote (2026-12-15): no new signer.
+    accepted = d1(f"SELECT a FROM acceptation WHERE jeton = '{sig['jeton']}'")
+    if accepted:
+        stop(f"devis {number}{F}: accepté le {day(accepted[0]['a'])}, aucun second signataire.")
     valid_until = live_offer(p).get('valide') or ''
     if not re.fullmatch(r'\d{2}/\d{2}/\d{4}', valid_until):
         stop(f"document {p['key']} : validité illisible au catalogue")
